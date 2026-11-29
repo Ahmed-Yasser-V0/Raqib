@@ -19,3 +19,6 @@ training/runs/
 training/plate_chars_work/
 training/training_log.txt
 runs/
+
+# History database, snapshots and the login secret (private)
+data/

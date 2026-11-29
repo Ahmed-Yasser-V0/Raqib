@@ -1,0 +1,9 @@
+{% if user %}
+<nav class="account" aria-label="Account">
+  <span class="who">Signed in as <b>{{ user }}</b>{% if role == "admin" %} · admin{% endif %}</span>
+  <a class="quiet" href="/" {% if request.path in ("/", "/cctv") %}aria-current="page"{% endif %}>Console</a>
+  <a class="quiet" href="/history" {% if request.path == "/history" %}aria-current="page"{% endif %}>History</a>
+  <a class="quiet" href="/users" {% if request.path == "/users" %}aria-current="page"{% endif %}>{{ "Users" if role == "admin" else "Account" }}</a>
+  <form method="post" action="/logout"><button class="quiet" type="submit">Sign out</button></form>
+</nav>
+{% endif %}

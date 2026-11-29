@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% include "_theme.html" %}
 <style>
   /* Raqib console — same visual language as the Ru'ya glasses (asphalt + tactile yellow,
      Atkinson Hyperlegible). Yellow marks one thing here: the timeline of the recording.
@@ -196,6 +197,7 @@
       <p>Who came in, when, and whether they are allowed</p>
     </div>
   </div>
+  {% include "_nav.html" %}
 </header>
 
 <div class="alarm hidden" id="alarm" role="alertdialog" aria-modal="true" aria-labelledby="alarm-name">
@@ -206,7 +208,7 @@
     <h2 id="alarm-name"></h2>
     <p id="alarm-where"></p>
     <form class="row" id="alarm-form">
-      <input id="alarm-by" placeholder="Your name (optional)" aria-label="Acknowledged by" autocomplete="off">
+      <input type="hidden" id="alarm-by" value="{{ user }}">
       <button class="ack" type="submit">Acknowledge</button>
     </form>
     <div class="more" id="alarm-more"></div>

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .card { width: min(380px, 100%); display: grid; gap: 18px; }
+  .card h2 { margin: 8px 0 0; font-size: 24px; }
+  .card p { margin: 0; color: var(--muted); }
+  form { display: grid; gap: 14px; }
+  .primary { padding: 12px; font-size: 17px; }
+</style>
+<main>
+  <div class="card">
+    {% include "_brand.html" %}
+    {% if mode == "setup" %}
+      <h2>Create the admin account</h2>
+      <p>This first account can add operators and change the lists. There is no default password.</p>
+    {% else %}
+      <h2>Sign in</h2>
+    {% endif %}
+    {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+    <form method="post">
+      <label>Username <input type="text" name="username" value="{{ username or '' }}" autocomplete="username" required autofocus></label>
+      <label>Password <input type="password" name="password" autocomplete="{{ 'new-password' if mode == 'setup' else 'current-password' }}" required></label>
+      {% if mode == "setup" %}
+        <label>Type the password again <input type="password" name="confirm" autocomplete="new-password" required></label>
+        <p style="font-size:14px">At least 8 characters, letters with numbers or symbols.</p>
+        <button class="primary" type="submit">Create account</button>
+      {% else %}
+        <button class="primary" type="submit">Sign in</button>
+      {% endif %}
+    </form>
+  </div>
+</main>
+{% endblock %}

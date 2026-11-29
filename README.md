@@ -8,14 +8,26 @@ It grew out of the face recognition in [Ru'ya](https://github.com/Ahmed-Yasser-V
 - **Cars**: Egyptian plate reading (trained on EALPR), car lists by plate, vehicle type and colour, and an alarm for black-listed cars.
 - **Working time**: time at the computer, on the phone and on breaks per recognised person, with an Excel report.
 - **Money**: counts Egyptian banknotes on a counter camera.
+- **History**: every person and vehicle is saved on this computer (`data/raqib.db` with snapshots), searchable by date, name, plate, owner, colour, list and alarms, with an Excel export.
+- **Login**: admin and operator accounts, no default password.
 - **Sources**: a recording (MP4, AVI, MKV, DVR export, up to 2 GB) or a live RTSP camera (Hikvision, Dahua) or a webcam.
 
 ## Run it (Windows)
 1. `setup.bat` (once), then `run.bat`.
 2. Open **http://localhost:5002** in Chrome.
-3. Add people under **Lists → People** (name, list, 1–5 face photos) and cars under **Lists → Cars**.
+3. The first time, create the **admin account** (only possible on the Raqib computer itself). Add operators under **Users**.
+4. Add people under **Lists → People** (name, list, 1–5 face photos) and cars under **Lists → Cars**.
 
-Raqib listens on this computer only (`127.0.0.1`). To open it from another PC, set `RAQIB_HOST=0.0.0.0` **only after adding a login**: the page shows cameras, faces and the black list.
+Raqib listens on this computer only (`127.0.0.1`) by default. To open it from other PCs on the company network, set `RAQIB_HOST=0.0.0.0` before `run.bat`; everyone still has to sign in. It uses plain HTTP, so keep it on the internal network, not the internet.
+
+| | Operator | Admin |
+|---|---|---|
+| Watch recordings and cameras, see History | ✓ | ✓ |
+| Acknowledge alarms (saved with their name) | ✓ | ✓ |
+| Name an unknown person from the video | ✓ | ✓ |
+| Change people and car lists, add users | | ✓ |
+
+Five wrong passwords from one address lock sign-in for 10 minutes. `data/` (history, snapshots, users, the login key) never leaves this computer and is not uploaded to GitHub.
 
 ## Models and accuracy
 | Part | Model | Accuracy |
@@ -78,6 +90,13 @@ Open **http://localhost:5002**.
 - The vehicle type is also voted over frames. From a high overhead angle YOLO may still call a car a "bus" (1 of the 4 cars in the parking sample).
 - People and vehicles are counted only after being seen in 3 frames, which removes one-frame false detections.
 - Make and model are not recognised. For gates, plan Egyptian plate reading: YOLO to find the plate, then YOLO to read each character (EALPR dataset, CC BY 4.0), or Hikvision ANPR cameras.
+
+### v2.7 — Login and saved History
+- **Login** (`auth.py`): the first visit creates the admin account, from the Raqib computer only. Passwords are salted hashes; sign-in cookies are HttpOnly and SameSite=Strict; posts from other websites are refused; 5 wrong passwords lock for 10 minutes. Admins manage users; everyone can change their own password.
+- **History** (`db.py`, `/history`): sightings are saved to SQLite while the video runs (every few frames and when it ends), with a snapshot photo. Search by date, text (name, owner, plate in Arabic or Latin, colour), people or vehicles, list and alarms only. Download for Excel.
+- Alarms are acknowledged with the signed-in name.
+- This is the base for "Ask Raqib" (questions in plain Arabic or English over the history).
+- No new dependencies. Tests: 48.
 
 ### v2.6 — Egyptian plate reading (LPR) and car lists
 - `lpr.py` with two small YOLO11n models trained on the public **EALPR** dataset (Youssef et al., 2022). Please cite it.

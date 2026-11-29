@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 
 import activity
+import db
 import lpr
 import face_function as faces
 from core import face_attributes, i18n
@@ -388,6 +389,11 @@ class CCTVJob:
         self._stop = threading.Event()
         self._new_frame = threading.Condition()
         self._lock = threading.Lock()
+        self._saved = {}             # what is already in the history database (fingerprints)
+        try:
+            db.start_session(self.id, self.title, self.is_file)
+        except Exception as exc:     # saving history must never stop the camera
+            print("History: could not start session:", exc)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -452,8 +458,38 @@ class CCTVJob:
         except Exception as exc:          # never kill the server
             with self._lock:
                 self.state, self.error = "error", str(exc)
+        self._persist()
+        try:
+            db.end_session(self.id, self.state)
+        except Exception as exc:
+            print("History: could not close session:", exc)
         with self._new_frame:
             self._new_frame.notify_all()
+
+    def _persist(self):
+        """Write new or changed events to the history database (outside the job lock)."""
+        with self._lock:
+            items = ([("person", i, dict(e)) for i, e in enumerate(self.events)]
+                     + [("vehicle", i, dict(v)) for i, v in enumerate(self.vehicle_log)])
+            cash = list(self.money["events"])
+        for kind, index, event in items:
+            fp = db.fingerprint(event)
+            if self._saved.get((kind, index)) == fp:
+                continue
+            try:
+                db.save_event(self.id, kind, event)
+                self._saved[(kind, index)] = fp
+            except Exception as exc:
+                print("History: could not save an event:", exc)
+                return
+        for i, entry in enumerate(cash):
+            if ("money", i) not in self._saved:
+                try:
+                    db.save_money(self.id, entry)
+                    self._saved[("money", i)] = True
+                except Exception as exc:
+                    print("History: could not save cash:", exc)
+                    return
 
     def _loop(self):
         cap = self._open()
@@ -594,6 +630,8 @@ class CCTVJob:
         with self._lock:
             self.activity.update(t, states)
         self._log(image, current, t, lists)
+        if self.frames_analysed % 4 == 0:           # about once a second
+            self._persist()
         return self._draw(image, current, t, lists, devices, self._last_notes)
 
     def _money_step(self, notes, t):
@@ -651,6 +689,7 @@ class CCTVJob:
             for e in self.events + self.vehicle_log:
                 if e["track"] == track_id and e.get("alert") and not e.get("ack"):
                     e["ack"] = stamp + (f" by {by}" if by else "")
+        self._persist()
         return stamp
 
     def add_person(self, track_id, name, list_name):
@@ -688,6 +727,7 @@ class CCTVJob:
             tr = self.tracks.get(track_id)
             if tr is not None:
                 tr.name, tr.status, tr.announced = name, "named", "named"
+        self._persist()
         return {"name": name, "list": list_name, "photos": saved}
 
     def _log(self, image, current, t, lists):
@@ -700,6 +740,7 @@ class CCTVJob:
                 tr.announced = tr.status     # unknown -> named later gives a second, corrected entry
                 group = list_of(tr.name, lists)
                 self.events.append({
+                    "at": db.now(),
                     "time": clock(t) if self.is_file else time.strftime("%H:%M:%S"),
                     "seconds": round(t, 1), "track": tr.id,
                     "name": tr.name or "Unknown person", "list": group,
@@ -712,7 +753,7 @@ class CCTVJob:
                 if tr.label in VEHICLES and not tr.announced and tr.seen >= VEHICLE_FRAMES:
                     tr.announced = "vehicle"
                     self.vehicles_seen += 1
-                    self.vehicle_log.append({"time": self.clock(tr.first), "seconds": round(tr.first, 1),
+                    self.vehicle_log.append({"at": db.now(), "time": self.clock(tr.first), "seconds": round(tr.first, 1),
                                              "track": tr.id, "type": tr.label, "colour": tr.colour,
                                              "photo": tr.snapshot[1] if tr.snapshot else None,
                                              "plate": None, "list": "unknown", "alert": False})

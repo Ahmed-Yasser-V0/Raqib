@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { padding: 8px 32px 48px; max-width: 900px; display: grid; gap: 28px; }
+  h2 { font-size: 20px; margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: start; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 400; font-size: 14px; }
+  td form { margin: 0; }
+  .add { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .roles { color: var(--muted); font-size: 14px; margin: 10px 0 0; }
+  @media (max-width: 640px) { main { padding: 8px 16px 32px; } }
+</style>
+<header>{% include "_brand.html" %}{% include "_nav.html" %}</header>
+<main>
+  {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+  {% if message %}<div class="note" role="status">{{ message }}</div>{% endif %}
+  {% if role == "admin" %}
+  <section>
+    <h2>People who can sign in</h2>
+    <table>
+      <thead><tr><th>Username</th><th>Role</th><th>Added</th><th></th></tr></thead>
+      <tbody>
+      {% for u in users %}
+        <tr><td>{{ u.username }}</td><td>{{ u.role }}</td><td>{{ u.created[:10] }}</td>
+          <td>{% if u.username != user %}<form method="post"><button class="quiet" name="remove" value="{{ u.username }}">Remove</button></form>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Add someone</h2>
+    <form class="add" method="post">
+      <label>Username <input type="text" name="username" required autocomplete="off"></label>
+      <label>Password <input type="password" name="password" required autocomplete="new-password"></label>
+      <label>Role <select name="role"><option value="operator">Operator</option><option value="admin">Admin</option></select></label>
+      <button class="primary" type="submit">Add</button>
+    </form>
+    <p class="roles">Operators watch, acknowledge alarms and name unknown people from the video. Admins also change the lists and manage users.</p>
+  </section>
+  {% endif %}
+  <section>
+    <h2>Change your password</h2>
+    <form class="add" id="pw">
+      <label>Current password <input type="password" name="old" required autocomplete="current-password"></label>
+      <label>New password <input type="password" name="new" required autocomplete="new-password"></label>
+      <button class="primary" type="submit">Change password</button>
+    </form>
+    <p class="roles" id="pw-msg" role="status"></p>
+  </section>
+</main>
+<script>
+  document.getElementById("pw").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const r = await fetch("/account/password", { method: "POST", body: new FormData(ev.target) });
+    const d = await r.json();
+    document.getElementById("pw-msg").textContent = d.error || d.message;
+    if (d.ok) ev.target.reset();
+  });
+</script>
+{% endblock %}

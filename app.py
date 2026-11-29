@@ -17,17 +17,22 @@
 #   POST /people/add        add a person from photos (name + list)
 #   POST /people/forget     remove a person
 #
+#   GET/POST /login, /setup, POST /logout, GET/POST /users, POST /account/password
+#   GET  /history           saved sightings, searchable (+ /history/data, .csv, /history/photo/<file>)
+#
 # Started from the face recognition of the Ru'ya smart-glasses project.
-# Listens on this computer only (127.0.0.1) until a login is added: anyone on the
-# same network could otherwise open the cameras and the black list.
+# Every page needs a login (auth.py). It still listens on this computer only
+# (127.0.0.1) by default; set RAQIB_HOST=0.0.0.0 to let other PCs on the network in.
 # ---------------------------------------
 import os
 
 import cv2
 import numpy as np
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 
+import auth
 import cctv
+import db
 import face_function as faces
 import lpr
 from core.models import path
@@ -39,6 +44,13 @@ MAX_IMAGE_BYTES = 16 * 1024 * 1024
 UPLOAD_FOLDER = path("uploads")
 HOST = os.environ.get("RAQIB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RAQIB_PORT", "5002"))
+auth.init_app(app)
+
+
+@app.context_processor
+def _who():
+    user = auth.current_user()
+    return {"user": user, "role": auth.role_of(user) if user else None}
 
 
 def read_image(file_storage):
@@ -57,6 +69,7 @@ def health():
 # People from photos
 # ---------------------------------------
 @app.route("/people/add", methods=["POST"])
+@auth.admin_only
 def people_add():
     """Add someone from 1-5 clear photos of their face, and put them on a list."""
     images = [img for img in (read_image(f) for f in request.files.getlist("photos")) if img is not None]
@@ -76,6 +89,7 @@ def people_add():
 
 
 @app.route("/people/forget", methods=["POST"])
+@auth.admin_only
 def people_forget():
     name = (request.form.get("name") or "").strip()
     message = faces.forget(name, "en")
@@ -182,7 +196,7 @@ def cctv_ack(job_id, track_id):
     job = cctv.get(job_id)
     if not job:
         return jsonify({"error": "Not found"}), 404
-    return jsonify({"ack": job.acknowledge(track_id, (request.form.get("by") or "")[:40])})
+    return jsonify({"ack": job.acknowledge(track_id, auth.current_user())})
 
 
 @app.route("/cctv/log/<job_id>.csv")
@@ -211,6 +225,8 @@ def cctv_report(job_id):
 def cctv_plates():
     """Car lists by plate: GET all, POST plate + list (+ owner) to add or change one."""
     if request.method == "POST":
+        if auth.role_of(auth.current_user()) != "admin":
+            return jsonify({"error": "Only an admin can change the car lists."}), 403
         try:
             if request.form.get("remove") == "1":
                 lpr.remove(request.form.get("plate", ""))
@@ -226,6 +242,8 @@ def cctv_plates():
 @app.route("/cctv/lists", methods=["GET", "POST"])
 def cctv_lists():
     if request.method == "POST":
+        if auth.role_of(auth.current_user()) != "admin":
+            return jsonify({"error": "Only an admin can change the people lists."}), 403
         try:
             cctv.set_list(request.form.get("name", ""), request.form.get("list", ""))
         except ValueError as exc:
@@ -234,6 +252,140 @@ def cctv_lists():
     lists = cctv.load_lists()
     people = sorted(set(names))
     return jsonify({"people": [{"name": n, "list": cctv.list_of(n, lists)} for n in people]})
+
+
+# ---------------------------------------
+# Sign in, first-run setup, users
+# ---------------------------------------
+def _safe_next(target):
+    return target if target and target.startswith("/") and not target.startswith("//") else url_for("cctv_page")
+
+
+@app.route("/setup", methods=["GET", "POST"])
+def setup():
+    """First run: create the admin account. Only from this computer, only while there are no users."""
+    if auth.has_users():
+        return redirect(url_for("login"))
+    if not auth.is_local():
+        return render_template("login.html", mode="setup", error="Create the first account on the Raqib computer itself."), 403
+    error = None
+    if request.method == "POST":
+        if request.form.get("password") != request.form.get("confirm"):
+            error = "The two passwords don't match."
+        else:
+            try:
+                auth.add_user(request.form.get("username"), request.form.get("password"), "admin")
+                session.clear()
+                session.permanent = True
+                session["user"] = request.form.get("username").strip()
+                return redirect(url_for("cctv_page"))
+            except ValueError as exc:
+                error = str(exc)
+    return render_template("login.html", mode="setup", error=error)
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not auth.has_users():
+        return redirect(url_for("setup"))
+    error, ip = None, request.remote_addr
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        if auth.locked(ip):
+            error = "Too many wrong passwords. Wait 10 minutes and try again."
+        elif auth.verify(username, request.form.get("password")):
+            auth.succeeded(ip)
+            session.clear()
+            session.permanent = True
+            session["user"] = username
+            return redirect(_safe_next(request.args.get("next")))
+        else:
+            auth.failed(ip)
+            error = "Wrong username or password."
+        return render_template("login.html", mode="login", error=error, username=username), 401
+    return render_template("login.html", mode="login", error=None)
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/users", methods=["GET", "POST"])
+def users_page():
+    """Admins manage who can sign in; everyone can change their own password here."""
+    is_admin = auth.role_of(auth.current_user()) == "admin"
+    message = error = None
+    if request.method == "POST":
+        if not is_admin:
+            return jsonify({"error": "Only an admin can do that."}), 403
+        try:
+            if request.form.get("remove"):
+                auth.remove_user(request.form.get("remove"), auth.current_user())
+                message = f"Removed {request.form.get('remove')}."
+            else:
+                auth.add_user(request.form.get("username"), request.form.get("password"), request.form.get("role", "operator"))
+                message = f"Added {request.form.get('username').strip()}."
+        except ValueError as exc:
+            error = str(exc)
+    return render_template("users.html", users=auth.list_users() if is_admin else [], message=message, error=error)
+
+
+@app.route("/account/password", methods=["POST"])
+def account_password():
+    try:
+        auth.change_password(auth.current_user(), request.form.get("old"), request.form.get("new"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"ok": True, "message": "Password changed."})
+
+
+# ---------------------------------------
+# History (everything Raqib has seen, kept in data/raqib.db)
+# ---------------------------------------
+def _filters():
+    a = request.args
+    return dict(date_from=a.get("from") or None, date_to=a.get("to") or None, text=a.get("q") or None,
+                kind=a.get("kind") or None, list_name=a.get("list") or None, alerts_only=a.get("alerts") == "1")
+
+
+@app.route("/history")
+def history_page():
+    return render_template("history.html")
+
+
+@app.route("/history/data")
+def history_data():
+    f = _filters()
+    rows = db.search(**f, limit=500)
+    return jsonify({"rows": rows, "summary": db.summary(f["date_from"], f["date_to"])})
+
+
+@app.route("/history.csv")
+def history_csv():
+    import csv
+    import io
+    from flask import Response
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["When", "Source", "Video time", "Kind", "Name / vehicle", "List", "Age", "Mood",
+                "Colour", "Plate", "Owner", "Alarm", "Acknowledged by"])
+    for r in db.search(**_filters(), limit=100000):
+        w.writerow([r["at"], r["source"], r["video_time"], r["kind"],
+                    r["name"] if r["kind"] == "person" else r["vehicle_type"], r["list"], r["age"], r["mood"],
+                    r["colour"], r["plate"], r["owner"], "yes" if r["alert"] else "", r["ack"] or ""])
+    return Response("\ufeff" + out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=raqib_history.csv"})
+
+
+@app.route("/history/photo/<name>")
+def history_photo(name):
+    from flask import send_file
+    full = db.photo_file(name)
+    if not full:
+        return "Not found", 404
+    return send_file(full, mimetype="image/jpeg", max_age=3600)
 
 
 # ---------------------------------------
