@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { padding: 4px 32px 48px; max-width: 860px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  form { display: grid; gap: 20px; }
+  fieldset { border: 0; margin: 0; padding: 16px; background: var(--asphalt-2); border-radius: 10px; display: grid; gap: 14px; }
+  legend { float: left; width: 100%; padding: 0; font-weight: 700; font-size: 18px; display: flex; align-items: center; gap: 12px; }
+  legend + * { clear: both; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .row label { flex: 1 1 220px; }
+  .row label.narrow { flex: 0 0 110px; }
+  fieldset input[type=text], fieldset input[type=password] { background: var(--asphalt); width: 100%; }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--paper); font-weight: 400; }
+  .toggle input, .check input { width: 18px; height: 18px; accent-color: var(--green); }
+  .check { display: flex; flex-direction: row; align-items: center; gap: 10px; color: var(--paper); font-size: 15px; }
+  .steps { margin: 0; padding-inline-start: 20px; color: var(--muted); font-size: 14px; display: grid; gap: 4px; }
+  .steps b { color: var(--paper); font-weight: 400; }
+  .chats { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chats button { background: var(--asphalt); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+  .chats button:hover { border-color: var(--paper); }
+  .muted { color: var(--muted); font-size: 14px; margin: 0; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  #msg:empty { display: none; }
+  .ok { background: var(--green); color: var(--ink); border-radius: 8px; padding: 10px 14px; font-weight: 700; }
+  .later { opacity: .65; }
+  @media (max-width: 640px) { main { padding: 4px 16px 32px; } }
+</style>
+<header>{% with tagline = "Send black-list alarms to the security team's phones" %}{% include "_brand.html" %}{% endwith %}{% include "_nav.html" %}</header>
+<main>
+  {% if last_error %}<div class="error" role="alert">The last alert didn't go out: {{ last_error }}</div>{% endif %}
+  <form id="alerts">
+    <fieldset>
+      <legend>When to send</legend>
+      <label class="check"><input type="checkbox" name="on_black" {% if s.on_black %}checked{% endif %}> A black-listed person or car is seen</label>
+      <label class="check"><input type="checkbox" name="on_red" {% if s.on_red %}checked{% endif %}> A red-listed (watch) person or car is seen</label>
+      <label class="check"><input type="checkbox" name="on_spoof" {% if s.on_spoof %}checked{% endif %}> Someone holds up a photo or a phone screen of a face</label>
+      <label class="check"><input type="checkbox" name="recordings" {% if s.recordings %}checked{% endif %}> Also while analysing recordings (normally only live cameras)</label>
+      <p class="muted">Each person or car is sent once, with their photo, the camera and the time. At most {{ 20 }} messages a minute.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend><label class="toggle"><input type="checkbox" name="telegram_on" {% if s.telegram_on %}checked{% endif %}> Telegram</label></legend>
+      <ol class="steps">
+        <li>In Telegram, open <b>@BotFather</b>, send <b>/newbot</b> and copy the token it gives you.</li>
+        <li>Add the bot to the security team's group (or send it any message yourself).</li>
+        <li>Paste the token here and press <b>Find my chat</b>.</li>
+      </ol>
+      <div class="row">
+        <label>Bot token <input type="password" name="telegram_token" autocomplete="off"
+               placeholder="{{ 'Saved. Paste a new one to change it' if s.telegram_token else '123456789:AA…' }}"></label>
+        <label class="narrow" style="flex-basis:160px">Chat ID <input type="text" name="telegram_chat" value="{{ s.telegram_chat }}" autocomplete="off"></label>
+        <button class="quiet" type="button" id="find" style="background:var(--asphalt)">Find my chat</button>
+      </div>
+      <div class="chats" id="chats"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend><label class="toggle"><input type="checkbox" name="email_on" {% if s.email_on %}checked{% endif %}> Email</label></legend>
+      <div class="row">
+        <label>Mail server <input type="text" name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.office365.com" autocomplete="off"></label>
+        <label class="narrow">Port <input type="text" name="smtp_port" value="{{ s.smtp_port }}" inputmode="numeric"></label>
+      </div>
+      <div class="row">
+        <label>Sign in as <input type="text" name="smtp_user" value="{{ s.smtp_user }}" autocomplete="off"></label>
+        <label>Password <input type="password" name="smtp_password" autocomplete="new-password"
+               placeholder="{{ 'Saved. Type a new one to change it' if s.smtp_password else '' }}"></label>
+      </div>
+      <label>Send to (comma between addresses) <input type="text" name="email_to" value="{{ s.email_to }}" autocomplete="off"></label>
+    </fieldset>
+
+    <fieldset class="later">
+      <legend>WhatsApp</legend>
+      <p class="muted">Needs a verified WhatsApp Business account from Meta. It can be added for a customer who has one.</p>
+    </fieldset>
+
+    <div class="actions">
+      <button class="primary" type="submit">Save alerts</button>
+      <button class="quiet" type="button" id="test">Send a test alert</button>
+    </div>
+    <div id="msg" role="status"></div>
+  </form>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const form = $("alerts");
+  function show(d) { $("msg").className = d.error ? "error" : "ok"; $("msg").textContent = d.error || d.message || ""; }
+
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", body });
+    return r.json();
+  }
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const d = await post("/alerts/settings", new FormData(form));
+    show(d.error ? d : { message: "Saved." });
+    if (d.ok) for (const k of ["telegram_token", "smtp_password"]) form.elements[k].value = "";
+  });
+  $("test").addEventListener("click", async () => {
+    $("msg").className = ""; $("msg").textContent = "Sending…";
+    show(await post("/alerts/test", new FormData()));
+  });
+  $("find").addEventListener("click", async () => {
+    const body = new FormData(); body.append("telegram_token", form.elements.telegram_token.value);
+    const d = await post("/alerts/chats", body);
+    if (d.error) { show(d); return; }
+    $("chats").innerHTML = d.chats.length
+      ? d.chats.map((c) => `<button type="button" data-id="${esc(c.id)}">${esc(c.name)} <span class="muted">(${esc(c.type)})</span></button>`).join("")
+      : '<p class="muted">No chats yet. Send the bot a message or add it to the group, then press Find my chat again.</p>';
+  });
+  $("chats").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-id]");
+    if (b) { form.elements.telegram_chat.value = b.dataset.id; form.elements.telegram_on.checked = true; }
+  });
+</script>
+{% endblock %}

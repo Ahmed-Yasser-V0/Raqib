@@ -30,15 +30,19 @@ import numpy as np
 
 import activity
 import db
+import notify
+import liveness
 import lpr
 import face_function as faces
 from core import face_attributes, i18n
 from core.models import currency_model
-from core.models import INFERENCE_LOCK, object_model, path
+from core.models import INFERENCE_LOCK, object_model, path, yolo_args
 
 LIST_NAMES = ("green", "red", "black")
 VEHICLES = {"car", "truck", "bus", "motorcycle", "bicycle"}
 
+LIVE_MIN_FACE = 64          # px (full frame): smaller faces are too blurry to judge
+LIVE_VOTES, LIVE_FAKE = 5, 0.35     # needs 5 looks; average real-score below this = photo / screen
 ANALYSIS_FPS = 4            # frames analysed per second of video
 MAX_SIDE = 1280             # frames are shrunk to this before the AI sees them
 PERSON_CONF = 0.40
@@ -138,7 +142,7 @@ def detect_objects(image):
     model = object_model()
     with INFERENCE_LOCK:
         results = model.predict(image, conf=PHONE_CONF, verbose=False,
-                                classes=[0, 1, 2, 3, 5, 7, 62, 63, 64, 66, 67])
+                                classes=[0, 1, 2, 3, 5, 7, 62, 63, 64, 66, 67], **yolo_args())
     found, devices = [], []
     for r in results:
         for b in r.boxes:
@@ -209,7 +213,7 @@ MONEY_STEADY = 3            # same total this many times in a row before it is l
 def detect_money(image, faces_boxes=()):
     model = currency_model()
     with INFERENCE_LOCK:
-        results = model.predict(image, conf=MONEY_CONF, verbose=False)
+        results = model.predict(image, conf=MONEY_CONF, verbose=False, **yolo_args())
     notes = []
     for r in results:
         for b in r.boxes:
@@ -293,6 +297,9 @@ class Track:
         self.seen = 0
         self.snapshot = None
         self.samples = []            # [(quality, face crop)] best few, for "add this person"
+        self.live = []               # liveness scores (1 = real face, 0 = photo or screen)
+        self.spoof = False           # decided: a photo or screen was held up as this person
+        self.spoof_announced = False
 
     @property
     def colour(self):
@@ -390,6 +397,8 @@ class CCTVJob:
         self._new_frame = threading.Condition()
         self._lock = threading.Lock()
         self._saved = {}             # what is already in the history database (fingerprints)
+        self._notified = set()       # (kind, track) already sent to phones
+        self._event_of = {}          # track -> its latest person event (to keep "last seen" for attendance)
         try:
             db.start_session(self.id, self.title, self.is_file)
         except Exception as exc:     # saving history must never stop the camera
@@ -482,6 +491,14 @@ class CCTVJob:
             except Exception as exc:
                 print("History: could not save an event:", exc)
                 return
+        for kind, index, event in items:
+            key = (kind, event.get("track"))
+            if event.get("alert") and key not in self._notified:
+                self._notified.add(key)
+                try:
+                    notify.alert(kind, event, self.title, self.is_file)
+                except Exception as exc:     # an alert problem must never stop the camera
+                    print("Alert:", exc)
         for i, entry in enumerate(cash):
             if ("money", i) not in self._saved:
                 try:
@@ -507,11 +524,16 @@ class CCTVJob:
         self.state = "running"
 
         live = LiveReader(cap) if not self.is_file else None
+        last_live = 0.0
         index = 0
         started = time.time()
         try:
             while not self._stop.is_set():
                 if live:
+                    wait = last_live + 1 / ANALYSIS_FPS - time.time()
+                    if wait > 0:                 # several cameras share the computer: 4 looks a second each
+                        time.sleep(wait)
+                    last_live = time.time()
                     frame = live.latest()
                     if frame is None:
                         if live.dead:
@@ -571,10 +593,12 @@ class CCTVJob:
                     continue
                 face_box, _, _, _, attrs = face_in_person(image, tr.box, names, embeddings, identify=False)
                 tr.attrs.add(attrs)
+                self._check_live(tr, face_box)
                 continue
             face_box, name, score, certainty, attrs = face_in_person(image, tr.box, names, embeddings)
             tr.face_box = face_box
             tr.attrs.add(attrs)
+            self._check_live(tr, face_box)
             if face_box is not None:
                 self._keep_sample(image, tr, face_box)
             if face_box is not None and certainty != "far":
@@ -664,6 +688,21 @@ class CCTVJob:
         return {"ages": [[g, ages.get(g, 0)] for g in face_attributes.AGE_GROUPS if ages.get(g)],
                 "sentiment": moods, "people": len(self.person_attrs)}
 
+    def _check_live(self, tr, face_box):
+        """Collect liveness looks for a person and decide once there are enough."""
+        if face_box is None or tr.spoof or len(tr.live) >= 3 * LIVE_VOTES or not liveness.available():
+            return
+        x1, y1, x2, y2 = [v * self._scale for v in face_box]
+        if x2 - x1 < LIVE_MIN_FACE:
+            return
+        score = liveness.real_score(self._full, (x1, y1, x2 - x1, y2 - y1))
+        if score is None:
+            return
+        tr.live.append(score)
+        recent = tr.live[-LIVE_VOTES:]
+        if len(recent) == LIVE_VOTES and sum(recent) / LIVE_VOTES < LIVE_FAKE:
+            tr.spoof = True
+
     def _keep_sample(self, image, tr, face_box):
         x1, y1, x2, y2 = face_box
         fw, fh = x2 - x1, y2 - y1
@@ -739,6 +778,7 @@ class CCTVJob:
                     continue
                 tr.announced = tr.status     # unknown -> named later gives a second, corrected entry
                 group = list_of(tr.name, lists)
+                self._event_of[tr.id] = len(self.events)
                 self.events.append({
                     "at": db.now(),
                     "time": clock(t) if self.is_file else time.strftime("%H:%M:%S"),
@@ -749,6 +789,20 @@ class CCTVJob:
                     "can_add": bool(tr.samples),
                     "age": tr.attrs.age_group, "mood": tr.attrs.mood, "sentiment": tr.attrs.sentiment,
                 })
+            for tr in current:               # a photo / screen was held up: log it again as an alarm
+                if tr.spoof and not tr.spoof_announced and tr.id in self._event_of:
+                    tr.spoof_announced = True
+                    first = self.events[self._event_of[tr.id]]
+                    self._event_of[tr.id] = len(self.events)
+                    self.events.append(dict(first, at=db.now(), spoof=True, alert=True,
+                                            time=clock(t) if self.is_file else time.strftime("%H:%M:%S"),
+                                            photo=thumbnail(image, tr.box), can_add=False))
+            if not self.is_file:             # live camera: remember the last minute each person was in view
+                minute = time.strftime("%Y-%m-%d %H:%M")
+                for tr in current:
+                    index = self._event_of.get(tr.id)
+                    if index is not None and tr.label not in VEHICLES:
+                        self.events[index]["last"] = minute
             for tr in current:
                 if tr.label in VEHICLES and not tr.announced and tr.seen >= VEHICLE_FRAMES:
                     tr.announced = "vehicle"
@@ -908,9 +962,32 @@ class LiveReader:
 JOBS = {}
 
 
+MAX_LIVE = int(os.environ.get("RAQIB_MAX_CAMERAS", "4"))    # live cameras at once (one CPU/GPU shared)
+
+
+def running(job):
+    return job.state in ("starting", "running")
+
+
+def live_jobs():
+    return [j for j in JOBS.values() if not j.is_file and running(j)]
+
+
 def start(source, title, is_file, count_money=False):
-    for job in list(JOBS.values()):          # one job at a time: the laptop has one CPU/GPU
-        job.stop()
+    """Recordings: one at a time. Live cameras: up to MAX_LIVE side by side; the same
+    camera started again replaces its old job."""
+    for job in list(JOBS.values()):
+        if not running(job):
+            continue
+        if is_file and job.is_file:
+            job.stop()
+        elif not is_file and not job.is_file and job.source == source:
+            job.stop()
+    if not is_file and len([j for j in live_jobs() if j.source != source]) >= MAX_LIVE:
+        raise ValueError(f"{MAX_LIVE} cameras are already running. Stop one first, "
+                         f"or raise RAQIB_MAX_CAMERAS if this computer has a strong graphics card.")
+    for old in [k for k, j in JOBS.items() if not running(j)][:-20]:     # forget long-finished jobs
+        JOBS.pop(old, None)
     job = CCTVJob(source, title, is_file, count_money)
     JOBS[job.id] = job
     return job

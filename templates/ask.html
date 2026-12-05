@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { padding: 4px 32px 48px; max-width: 1000px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .ask { display: flex; gap: 10px; }
+  .ask input { flex: 1; font-size: 18px; padding: 14px 16px; background: var(--asphalt-2); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  .ask input:focus { border-color: var(--paper); }
+  .ask .primary { font-size: 17px; padding: 0 24px; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; }
+  .presets button { background: var(--asphalt-2); border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; font-size: 14px; }
+  .presets button:hover { border-color: var(--paper); }
+  .presets .ar { font-family: "Plex Arabic", sans-serif; color: var(--muted); margin-inline-start: 6px; font-weight: 400; }
+  .examples { color: var(--muted); font-size: 14px; margin: 0; }
+  .examples button { background: none; border: 0; padding: 0; color: var(--paper); text-decoration: underline; text-underline-offset: 3px; font-size: 14px; }
+  .setup { background: var(--asphalt-2); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; }
+  .setup b { font-size: 16px; }
+  .setup code { background: var(--asphalt); padding: 2px 8px; border-radius: 6px; user-select: all; }
+  .result h2 { font-size: 18px; margin: 0 0 4px; }
+  .result .count { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: start; padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 400; font-size: 14px; }
+  details { margin-top: 10px; color: var(--muted); font-size: 14px; }
+  details pre { background: var(--asphalt-2); padding: 10px 12px; border-radius: 8px; white-space: pre-wrap; color: var(--paper); font-size: 13px; }
+  .thinking { color: var(--muted); }
+  .thinking::after { content: ""; display: inline-block; width: 1.2em; text-align: start; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  @media (prefers-reduced-motion: reduce) { .thinking::after { animation: none; content: "..."; } }
+  .model { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; color: var(--muted); font-size: 14px; }
+  .model input { background: var(--asphalt-2); }
+  #msg:empty { display: none; }
+  @media (max-width: 640px) { main { padding: 4px 16px 32px; } .ask { flex-direction: column; } .ask .primary { padding: 12px; } }
+</style>
+<header>{% with tagline = "Ask about the history in Arabic or English. Answered on this computer." %}{% include "_brand.html" %}{% endwith %}{% include "_nav.html" %}</header>
+<main>
+  <div class="setup hidden" id="setup"></div>
+  <form class="ask" id="ask">
+    <input name="q" id="q" dir="auto" autocomplete="off" maxlength="300" aria-label="Your question"
+           placeholder="مين اتأخر النهارده؟  ·  When did the white car come yesterday?">
+    <button class="primary" type="submit">Ask</button>
+  </form>
+  <div class="presets" id="presets" aria-label="Ready-made questions">
+    {% for key, p in presets.items() %}
+    <button type="button" data-preset="{{ key }}">{{ p[0] }}<span class="ar" lang="ar">{{ p[1] }}</span></button>
+    {% endfor %}
+  </div>
+  <p class="examples">Try:
+    <button type="button" class="ex" dir="rtl">أحمد جه امتى الأسبوع ده؟</button> ·
+    <button type="button" class="ex">How many unknown people this week?</button> ·
+    <button type="button" class="ex" dir="rtl">آخر مرة شفنا عربية فيها ٩٩٩</button>
+  </p>
+  <div id="msg" class="error" role="alert"></div>
+  <section class="result" id="result" aria-live="polite"></section>
+  {% if role == "admin" %}
+  <form class="model" id="model">
+    <label>Local model <input type="text" name="model" id="model-name" autocomplete="off"></label>
+    <button class="quiet" type="submit">Use this model</button>
+  </form>
+  {% endif %}
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const HEAD = { name: "Name", date: "Date", time: "Time", arrived: "Arrived", last_seen: "Last seen", who: "Who", list: "List",
+                 camera: "Camera", kind: "Kind", plate: "Plate", owner: "Owner", colour: "Colour", vehicle_type: "Vehicle",
+                 age_group: "Age", mood: "Mood" };
+  let modelReady = false;
+
+  async function checkStatus() {
+    const d = await (await fetch("/ask/status")).json();
+    modelReady = d.ready;
+    if ($("model-name")) $("model-name").value = d.model;
+    const box = $("setup");
+    if (d.ready) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    box.innerHTML = d.reason === "ollama"
+      ? `<b>Typed questions need the local model</b><span>Install Ollama from ollama.com, open it, then in a terminal run <code>ollama pull ${esc(d.model)}</code> (about 5 GB, once). The ready-made questions below work already.</span>`
+      : `<b>One more step</b><span>Ollama is running. Download the model once: <code>ollama pull ${esc(d.model)}</code> (about 5 GB). The ready-made questions below work already.</span>`;
+  }
+
+  function cell(v) {
+    if (v === null || v === undefined || v === "") return '<span style="color:var(--muted)">—</span>';
+    if (["green", "red", "black", "unknown"].includes(v)) return `<span class="chip ${v}">${v}</span>`;
+    return esc(v);
+  }
+
+  function show(d) {
+    $("msg").textContent = d.error || "";
+    if (d.error) { $("result").innerHTML = ""; return; }
+    const n = d.rows.length;
+    $("result").innerHTML = `<h2 dir="auto">${esc(d.title)}</h2>
+      <p class="count">${n === 0 ? "Nothing found." : n === 1 ? "1 result" : `${n}${d.more ? "+" : ""} results`}</p>
+      ${n ? `<div class="scroll"><table><thead><tr>${d.columns.map((c) => `<th>${esc(HEAD[c] || c.replace(/_/g, " "))}</th>`).join("")}</tr></thead>
+      <tbody>${d.rows.map((r) => `<tr>${r.map((v) => `<td dir="auto">${cell(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}
+      <details><summary>How Raqib looked it up</summary><pre dir="ltr">${esc(d.sql)}</pre></details>`;
+  }
+
+  async function query(body) {
+    $("msg").textContent = "";
+    $("result").innerHTML = '<p class="thinking">Looking it up</p>';
+    const r = await fetch("/ask/query", { method: "POST", body });
+    if (r.status === 401) { location.href = "/login?next=/ask"; return; }
+    show(await r.json());
+  }
+
+  $("ask").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    if (!$("q").value.trim()) return;
+    if (!modelReady) { $("msg").textContent = "The local model isn't ready yet (see the steps above). Ready-made questions still work."; return; }
+    query(new FormData($("ask")));
+  });
+  $("presets").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-preset]");
+    if (!b) return;
+    const body = new FormData(); body.append("preset", b.dataset.preset);
+    query(body);
+  });
+  for (const b of document.querySelectorAll(".ex")) b.addEventListener("click", () => { $("q").value = b.textContent; $("q").focus(); });
+  const m = $("model");
+  if (m) m.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const d = await (await fetch("/ask/model", { method: "POST", body: new FormData(m) })).json();
+    $("msg").textContent = d.error || "";
+    checkStatus();
+  });
+  checkStatus();
+</script>
+{% endblock %}

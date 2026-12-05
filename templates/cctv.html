@@ -646,6 +646,7 @@
   const baseTitle = document.title;
 
   function raiseAlert(e) {
+    if (e.spoof) return raiseSpoof(e);
     if (e.list === "black") return raiseAlarm(e);
     const a = $("alert");
     a.className = "alert enter";
@@ -657,6 +658,18 @@
     beep(2);
     say(`Attention. Watch-list ${what} ${e.spoken || e.name} detected.`);
     notify(`Watch-list ${what}: ${e.name}`, e);
+  }
+
+  function raiseSpoof(e) {
+    const a = $("alert");
+    a.className = "alert enter";
+    a.innerHTML = `${e.photo ? '<img alt="">' : ""}<span></span><button type="button">Dismiss</button>`;
+    if (e.photo) a.querySelector("img").src = e.photo;
+    a.querySelector("span").textContent = `Possible photo or screen shown as ${e.name} ${mode === "file" ? "at " : ""}${e.time}`;
+    a.querySelector("button").onclick = () => { a.classList.add("hidden"); acknowledge(e); };
+    beep(2);
+    say(`Attention. Someone may be holding up a photo of ${e.spoken || e.name}.`);
+    notify(`Possible photo of ${e.name}`, e);
   }
 
   function raiseAlarm(e) {
@@ -808,5 +821,19 @@
   });
   loadPeople();
 })();
+
+  // ---- open a camera that is already running (from the Cameras page) ----
+  const attachTo = new URLSearchParams(location.search).get("job");
+  if (attachTo) {
+    job = attachTo; mode = "url";
+    currentTitle = new URLSearchParams(location.search).get("name") || "";
+    resetView();
+    $("screen").src = `/cctv/stream/${job}?t=${Date.now()}`;
+    $("screen").classList.remove("hidden");
+    $("empty").classList.add("hidden");
+    $("live-tag").classList.remove("hidden");
+    $("stop").classList.remove("hidden");
+    poll();
+  }
 </script>
 {% endblock %}

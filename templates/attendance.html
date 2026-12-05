@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { padding: 4px 32px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; background: var(--asphalt-2); border-radius: 10px; padding: 14px; }
+  .filters input, .filters .quiet { background: var(--asphalt); }
+  .filters .quiet:hover { background: var(--line); }
+  .filters .spacer { flex: 1; }
+  .rules { color: var(--muted); font-size: 14px; margin: 0; }
+  .rules b { color: var(--paper); font-weight: 400; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: start; padding: 9px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 400; font-size: 14px; }
+  td.num { font-variant-numeric: tabular-nums; }
+  tr.day-start td { border-top: 1px solid var(--muted); }
+  .day { color: var(--muted); font-size: 14px; }
+  .status { font-weight: 700; font-size: 14px; }
+  .status.present { color: var(--green); }
+  .status.late { color: var(--unknown); }
+  .status.absent { color: var(--red); }
+  .status.off, .status.wait { color: var(--muted); font-weight: 400; }
+  .bad { color: var(--red); }
+  .warn { color: var(--unknown); }
+  details { background: var(--asphalt-2); border-radius: 10px; padding: 12px 14px; }
+  summary { cursor: pointer; font-weight: 700; }
+  .settings { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; margin-top: 14px; }
+  .settings input[type=time], .settings input[type=number] { background: var(--asphalt); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; width: 120px; }
+  fieldset { border: 0; padding: 0; margin: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+  legend { color: var(--muted); font-size: 14px; margin-bottom: 6px; }
+  .day-toggle input { position: absolute; opacity: 0; }
+  .day-toggle span { display: inline-block; padding: 7px 11px; border-radius: 8px; background: var(--asphalt); border: 1px solid var(--line); color: var(--muted); font-weight: 700; font-size: 14px; cursor: pointer; }
+  .day-toggle input:checked + span { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+  .day-toggle input:focus-visible + span { outline: 3px solid var(--tactile); outline-offset: 2px; }
+  .empty { text-align: center; color: var(--muted); padding: 32px 12px; }
+  .empty strong { display: block; color: var(--paper); font-size: 18px; margin-bottom: 4px; }
+  #msg:empty { display: none; }
+  @media (max-width: 640px) { main { padding: 4px 16px 32px; } }
+</style>
+<header>{% with tagline = "Who came in on time, late, or not at all" %}{% include "_brand.html" %}{% endwith %}{% include "_nav.html" %}</header>
+<main>
+  <form class="filters" id="period">
+    <label>From <input type="date" name="from" id="from"></label>
+    <label>To <input type="date" name="to" id="to"></label>
+    <button class="primary" type="submit">Show</button>
+    <button class="quiet" type="button" data-range="week">Last 7 days</button>
+    <button class="quiet" type="button" data-range="month">This month</button>
+    <span class="spacer"></span>
+    <a class="quiet" id="csv" href="/attendance.csv">Download for Excel</a>
+  </form>
+  <p class="rules" id="rules"></p>
+  <div id="msg" class="error" role="alert"></div>
+
+  <section>
+    <h2>Each person</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Name</th><th>Days in</th><th>Late</th><th>Late total</th><th>Left early</th><th>Absent</th><th>Average day</th></tr></thead>
+      <tbody id="people"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Day by day</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Day</th><th>Name</th><th>Arrived</th><th>Left</th><th>Time in</th><th>Status</th></tr></thead>
+      <tbody id="days"></tbody>
+    </table></div>
+    <div class="empty hidden" id="empty"><strong>No one to show yet</strong>Add employees under Lists → People on the console, then connect a live camera at the entrance. Recordings don't count, because their clock is when they were analysed.</div>
+  </section>
+
+  {% if role == "admin" %}
+  <details>
+    <summary>Working hours</summary>
+    <form class="settings" id="settings">
+      <label>Start <input type="time" name="start" value="{{ settings.start }}" required></label>
+      <label>End <input type="time" name="end" value="{{ settings.end }}" required></label>
+      <label>Grace (minutes) <input type="number" name="grace" min="0" max="120" value="{{ settings.grace }}" required></label>
+      <fieldset>
+        <legend>Working days</legend>
+        {% for d in ("sat", "sun", "mon", "tue", "wed", "thu", "fri") %}
+        <label class="day-toggle"><input type="checkbox" name="days" value="{{ d }}" {% if d in settings.days %}checked{% endif %}><span>{{ d.title() }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <button class="primary" type="submit">Save hours</button>
+    </form>
+    <p class="rules" id="settings-msg" role="status" style="margin-top:10px"></p>
+  </details>
+  {% endif %}
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const hm = (m) => m ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}` : "—";
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const DAY = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+
+  function setRange(kind) {
+    const today = new Date(); today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
+    const start = new Date(today);
+    if (kind === "month") start.setDate(1); else start.setDate(start.getDate() - 6);
+    $("from").value = iso(start); $("to").value = iso(today);
+  }
+
+  function statusCell(r) {
+    const cls = r.status.startsWith("absent") ? "absent" : r.status.startsWith("late") ? "late"
+              : r.status.startsWith("present") ? "present" : r.status === "not in yet" ? "wait" : "off";
+    let extra = "";
+    if (r.late_minutes) extra += ` ${r.late_minutes} min`;
+    if (r.early_minutes) extra += ` · left ${r.early_minutes} min early`;
+    return `<span class="status ${cls}">${esc(r.status.split(",")[0])}</span><span class="day">${esc(extra)}</span>`;
+  }
+
+  async function load() {
+    const q = new URLSearchParams({ from: $("from").value, to: $("to").value }).toString();
+    history.replaceState(null, "", `?${q}`);
+    $("csv").href = `/attendance.csv?${q}`;
+    const r = await fetch(`/attendance/data?${q}`);
+    if (r.status === 401) { location.href = "/login?next=/attendance"; return; }
+    const d = await r.json();
+    $("msg").textContent = d.error || "";
+    if (d.error) return;
+    const s = d.settings;
+    $("rules").innerHTML = `Working hours <b>${esc(s.start)}–${esc(s.end)}</b>, late after <b>${s.grace} min</b>, `
+      + `days <b>${s.days.map((k) => DAY[k]).join(", ")}</b>. Counted from live cameras only.`;
+    $("people").innerHTML = d.people.map((p) => `<tr>
+      <td>${esc(p.name)}</td><td class="num">${p.present}</td>
+      <td class="num ${p.late ? "warn" : ""}">${p.late}</td><td class="num">${hm(p.late_minutes)}</td>
+      <td class="num">${p.early}</td><td class="num ${p.absent ? "bad" : ""}">${p.absent}</td>
+      <td class="num">${hm(p.average_minutes)}</td></tr>`).join("");
+    let last = "";
+    const ordered = d.days.slice().sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
+    $("days").innerHTML = ordered.map((r) => {
+      const first = r.date !== last; last = r.date;
+      return `<tr class="${first ? "day-start" : ""}">
+        <td>${first ? `${DAY[r.weekday]} <span class="day">${esc(r.date)}</span>` : ""}</td>
+        <td>${esc(r.name)}</td><td class="num">${esc(r.arrived || "—")}</td><td class="num">${esc(r.left || "—")}</td>
+        <td class="num">${hm(r.minutes)}</td><td>${statusCell(r)}</td></tr>`;
+    }).join("");
+    $("empty").classList.toggle("hidden", d.people.length > 0);
+  }
+
+  const params = new URLSearchParams(location.search);
+  if (params.get("from") && params.get("to")) { $("from").value = params.get("from"); $("to").value = params.get("to"); }
+  else setRange("week");
+  $("period").addEventListener("submit", (ev) => { ev.preventDefault(); load(); });
+  for (const b of document.querySelectorAll("[data-range]")) b.addEventListener("click", () => { setRange(b.dataset.range); load(); });
+  const form = $("settings");
+  if (form) form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const r = await fetch("/attendance/settings", { method: "POST", body: new FormData(form) });
+    const d = await r.json();
+    $("settings-msg").textContent = d.error || "Saved. The report now uses these hours.";
+    if (d.ok) load();
+  });
+  load();
+</script>
+{% endblock %}

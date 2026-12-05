@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS events (
     name TEXT, list TEXT, age TEXT, mood TEXT,
     vehicle_type TEXT, colour TEXT, plate TEXT, plate_key TEXT, plate_latin TEXT, owner TEXT,
     alert INTEGER DEFAULT 0, ack TEXT, photo TEXT, updated TEXT,
+    spoof INTEGER DEFAULT 0,                         -- 1: a photo / screen was held up as this person
+    last_seen TEXT,                                  -- last minute this person was still in view (live cameras)
     UNIQUE (session, kind, track)
 );
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
@@ -78,6 +80,10 @@ def connect():
         with _lock:
             con.executescript(SCHEMA)
             con.execute("PRAGMA journal_mode=WAL")
+            cols = {r[1] for r in con.execute("PRAGMA table_info(events)")}
+            for col, kind in (("last_seen", "TEXT"), ("spoof", "INTEGER DEFAULT 0")):   # older databases
+                if col not in cols:
+                    con.execute(f"ALTER TABLE events ADD COLUMN {col} {kind}")
             _ready.add(db_path())
     return con
 
@@ -134,7 +140,8 @@ def save_event(session_id, kind, event):
         "vehicle_type": event.get("type"), "colour": event.get("colour"),
         "plate": event.get("plate"), "plate_key": event.get("key"), "plate_latin": event.get("latin"),
         "owner": event.get("owner"), "alert": int(bool(event.get("alert"))), "ack": event.get("ack"),
-        "photo": photo or plate_photo, "updated": now(),
+        "photo": photo or plate_photo, "updated": now(), "last_seen": event.get("last"),
+        "spoof": 1 if event.get("spoof") else None,
     }
     cols = ", ".join(row)
     marks = ", ".join("?" for _ in row)

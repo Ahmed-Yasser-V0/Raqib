@@ -2,7 +2,7 @@
 {% block content %}
 {% include "_theme.html" %}
 <style>
-  main { padding: 4px 32px 48px; display: grid; gap: 18px; }
+  main { padding: 4px 32px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; background: var(--asphalt-2); border-radius: 10px; padding: 14px; }
   .filters label { flex: none; }
   .filters .grow { flex: 1 1 220px; }
@@ -10,6 +10,13 @@
   .filters input, .filters select { background: var(--asphalt); }
   .check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--paper); padding-bottom: 9px; }
   .check input { width: 18px; height: 18px; accent-color: var(--red); }
+  .face-btn { display: inline-block; cursor: pointer; padding: 10px 14px; background: var(--asphalt); color: var(--paper); }
+  .face-btn:focus-within { outline: 3px solid var(--tactile); outline-offset: 2px; }
+  .face-bar { display: flex; align-items: center; gap: 14px; background: var(--asphalt-2); border-radius: 10px; padding: 10px 14px; }
+  .face-bar img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+  .face-bar span { flex: 1; }
+  .sim { font-size: 13px; color: var(--muted); }
+  .sim.sure { color: var(--green); font-weight: 700; }
   .facts { display: flex; gap: 22px; flex-wrap: wrap; color: var(--muted); font-size: 15px; margin: 0; }
   .facts b { color: var(--paper); font-size: 18px; margin-inline-end: 4px; }
   .facts .warn b { color: var(--red); }
@@ -48,7 +55,13 @@
     <label>List <select name="list"><option value="">Any list</option><option value="green">Green (allowed)</option><option value="red">Red (watch)</option><option value="black">Black (banned)</option><option value="unknown">Unknown</option></select></label>
     <label class="check"><input type="checkbox" name="alerts" value="1"> Alarms only</label>
     <button class="primary" type="submit">Search</button>
+    <label class="quiet face-btn">Find by face photo<input type="file" id="face" accept="image/*" class="hidden"></label>
   </form>
+  <div class="face-bar hidden" id="face-bar">
+    <img id="face-img" alt="The face you searched for">
+    <span id="face-text"></span>
+    <button class="quiet" type="button" id="face-clear">Show all again</button>
+  </div>
 
   <div class="tools">
     <p class="facts" id="facts" aria-live="polite"></p>
@@ -81,7 +94,7 @@
     const details = person
       ? [r.age && `age ${esc(r.age)}`, r.mood && esc(r.mood)].filter(Boolean).join(" · ")
       : [r.plate && `<span class="plate" dir="rtl">${esc(r.plate)}</span>`, r.owner && esc(r.owner)].filter(Boolean).join(" ");
-    const alarm = !r.alert ? "" : r.ack ? `<span class="acked">Acknowledged ${esc(r.ack)}</span>` : `<span class="open-alarm">Not acknowledged</span>`;
+    const alarm = r.spoof ? `<span class="open-alarm">Photo or screen${r.ack ? "" : ", not acknowledged"}</span>` : !r.alert ? "" : r.ack ? `<span class="acked">Acknowledged ${esc(r.ack)}</span>` : `<span class="open-alarm">Not acknowledged</span>`;
     const [day, time] = (r.at || "").split(" ");
     return `<tr class="${r.alert ? "alarm" : ""}">
       <td class="photo">${photo}</td>
@@ -90,7 +103,7 @@
       <td>${r.list ? `<span class="chip ${esc(r.list)}">${LIST[r.list] || esc(r.list)}</span>` : ""}</td>
       <td>${details || '<span class="sub">—</span>'}</td>
       <td class="where">${esc(r.source)}<div class="sub">${r.video_time ? "at " + esc(r.video_time) : ""}</div></td>
-      <td>${alarm}</td></tr>`;
+      <td>${alarm}${r.match ? `<div class="sim ${r.match}">${r.match === "sure" ? "Same face" : "Looks similar"} · ${Math.round(r.similarity * 100)}%</div>` : ""}</td></tr>`;
   }
 
   async function load() {
@@ -108,6 +121,30 @@
     $("rows").innerHTML = d.rows.map(row).join("");
     $("empty").classList.toggle("hidden", d.rows.length > 0);
   }
+
+  // search by a face photo
+  $("face").addEventListener("change", async () => {
+    const file = $("face").files[0];
+    if (!file) return;
+    const body = new FormData();
+    body.append("photo", file);
+    const f = new FormData($("filters"));
+    body.append("from", f.get("from") || ""); body.append("to", f.get("to") || "");
+    $("face-img").src = URL.createObjectURL(file);
+    $("face-bar").classList.remove("hidden");
+    $("face-text").textContent = "Looking through every saved face…";
+    const r = await fetch("/history/face", { method: "POST", body });
+    const d = await r.json();
+    $("face").value = "";
+    if (d.error) { $("face-text").textContent = d.error; $("rows").innerHTML = ""; return; }
+    const sure = d.rows.filter((x) => x.match === "sure").length;
+    $("face-text").textContent = d.rows.length
+      ? `Seen ${d.rows.length} time${d.rows.length > 1 ? "s" : ""}${sure < d.rows.length ? ` (${sure} the same face, ${d.rows.length - sure} similar)` : ""}, closest first.`
+      : "This face isn't in the saved history.";
+    $("rows").innerHTML = d.rows.map(row).join("");
+    $("empty").classList.add("hidden");
+  });
+  $("face-clear").addEventListener("click", () => { $("face-bar").classList.add("hidden"); load(); });
 
   // keep filters from the address bar (so a search can be bookmarked)
   for (const [k, v] of new URLSearchParams(location.search)) {

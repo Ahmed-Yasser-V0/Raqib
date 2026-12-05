@@ -2,7 +2,12 @@
 <nav class="account" aria-label="Account">
   <span class="who">Signed in as <b>{{ user }}</b>{% if role == "admin" %} · admin{% endif %}</span>
   <a class="quiet" href="/" {% if request.path in ("/", "/cctv") %}aria-current="page"{% endif %}>Console</a>
+  <a class="quiet" href="/cameras" {% if request.path == "/cameras" %}aria-current="page"{% endif %}>Cameras</a>
+  <a class="quiet" href="/ask" {% if request.path == "/ask" %}aria-current="page"{% endif %}>Ask</a>
+  <a class="quiet" href="/attendance" {% if request.path == "/attendance" %}aria-current="page"{% endif %}>Attendance</a>
   <a class="quiet" href="/history" {% if request.path == "/history" %}aria-current="page"{% endif %}>History</a>
+  {% if role == "admin" %}<a class="quiet" href="/alerts" {% if request.path == "/alerts" %}aria-current="page"{% endif %}>Alerts</a>{% endif %}
+  {% if role == "admin" %}<a class="quiet" href="/privacy" {% if request.path == "/privacy" %}aria-current="page"{% endif %}>Privacy</a>{% endif %}
   <a class="quiet" href="/users" {% if request.path == "/users" %}aria-current="page"{% endif %}>{{ "Users" if role == "admin" else "Account" }}</a>
   <form method="post" action="/logout"><button class="quiet" type="submit">Sign out</button></form>
 </nav>

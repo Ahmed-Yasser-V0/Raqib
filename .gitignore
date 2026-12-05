@@ -22,3 +22,4 @@ runs/
 
 # History database, snapshots and the login secret (private)
 data/
+gpu_log.txt

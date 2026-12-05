@@ -143,7 +143,7 @@ def current_user():
 
 
 def wants_json():
-    return request.path.startswith(("/cctv/", "/people/", "/history/", "/users/", "/account/")) \
+    return request.path.startswith(("/cctv/", "/people/", "/history/", "/users/", "/account/", "/attendance/", "/alerts/", "/ask/", "/cameras/", "/privacy/")) \
         and not request.path.startswith("/cctv/video/")
 
 
