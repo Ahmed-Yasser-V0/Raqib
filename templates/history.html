@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { padding: 4px 32px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; background: var(--asphalt-2); border-radius: 10px; padding: 14px; }
+  .filters label { flex: none; }
+  .filters .grow { flex: 1 1 220px; }
+  .filters .grow input { width: 100%; }
+  .filters input, .filters select { background: var(--asphalt); }
+  .check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--paper); padding-bottom: 9px; }
+  .check input { width: 18px; height: 18px; accent-color: var(--red); }
+  .face-btn { display: inline-block; cursor: pointer; padding: 10px 14px; background: var(--asphalt); color: var(--paper); }
+  .face-btn:focus-within { outline: 3px solid var(--tactile); outline-offset: 2px; }
+  .face-bar { display: flex; align-items: center; gap: 14px; background: var(--asphalt-2); border-radius: 10px; padding: 10px 14px; }
+  .face-bar img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+  .face-bar span { flex: 1; }
+  .sim { font-size: 13px; color: var(--muted); }
+  .sim.sure { color: var(--green); font-weight: 700; }
+  .facts { display: flex; gap: 22px; flex-wrap: wrap; color: var(--muted); font-size: 15px; margin: 0; }
+  .facts b { color: var(--paper); font-size: 18px; margin-inline-end: 4px; }
+  .facts .warn b { color: var(--red); }
+  .tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: start; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 400; font-size: 14px; position: sticky; top: 0; background: var(--asphalt); }
+  td.photo { width: 72px; }
+  td.photo img, td.photo span { display: block; width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: var(--asphalt-3); }
+  td.photo img { cursor: zoom-in; }
+  .sub { color: var(--muted); font-size: 14px; }
+  .scroll { overflow-x: auto; }
+  .plate { white-space: nowrap; font-family: "Plex Arabic", sans-serif; font-weight: 600; background: var(--paper); color: var(--ink); padding: 1px 8px; border-radius: 4px; }
+  tr.alarm td:first-child { box-shadow: inset 4px 0 0 var(--red); }
+  .acked { color: var(--green); font-size: 14px; }
+  .open-alarm { color: var(--red); font-weight: 700; font-size: 14px; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 12px; }
+  .empty strong { display: block; color: var(--paper); font-size: 18px; margin-bottom: 4px; }
+  dialog { border: 0; border-radius: 12px; padding: 0; background: var(--asphalt-2); max-width: min(92vw, 720px); }
+  dialog img { display: block; max-width: 100%; max-height: 80vh; }
+  dialog::backdrop { background: rgba(0, 0, 0, .7); }
+  @media (max-width: 760px) {
+    main { padding: 4px 16px 32px; }
+    th.where, td.where { display: none; }
+    td.photo img, td.photo span { width: 44px; height: 44px; }
+    td.photo { width: 52px; }
+  }
+</style>
+<header>{% with tagline = "Everything Raqib has seen, saved on this computer" %}{% include "_brand.html" %}{% endwith %}{% include "_nav.html" %}</header>
+<main>
+  <form class="filters" id="filters">
+    <label class="grow">Name, plate, owner or colour <input type="text" name="q" placeholder="e.g. Ahmed, أ ب ج 1234, white" autocomplete="off"></label>
+    <label>From <input type="date" name="from"></label>
+    <label>To <input type="date" name="to"></label>
+    <label>Show <select name="kind"><option value="">People and vehicles</option><option value="person">People</option><option value="vehicle">Vehicles</option></select></label>
+    <label>List <select name="list"><option value="">Any list</option><option value="green">Green (allowed)</option><option value="red">Red (watch)</option><option value="black">Black (banned)</option><option value="unknown">Unknown</option></select></label>
+    <label class="check"><input type="checkbox" name="alerts" value="1"> Alarms only</label>
+    <button class="primary" type="submit">Search</button>
+    <label class="quiet face-btn">Find by face photo<input type="file" id="face" accept="image/*" class="hidden"></label>
+  </form>
+  <div class="face-bar hidden" id="face-bar">
+    <img id="face-img" alt="The face you searched for">
+    <span id="face-text"></span>
+    <button class="quiet" type="button" id="face-clear">Show all again</button>
+  </div>
+
+  <div class="tools">
+    <p class="facts" id="facts" aria-live="polite"></p>
+    <a class="quiet" id="csv" href="/history.csv">Download for Excel</a>
+  </div>
+
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>When</th><th>Who or what</th><th>List</th><th>Details</th><th class="where">Source</th><th>Alarm</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <div class="empty hidden" id="empty"><strong>Nothing saved for this search</strong>Analyse a recording or a live camera on the console, and every person and vehicle it sees is kept here.</div>
+</main>
+<dialog id="zoom"><img alt=""></dialog>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const LIST = { green: "Green", red: "Red", black: "Black", unknown: "Unknown" };
+
+  function query() {
+    const p = new URLSearchParams(new FormData($("filters")));
+    for (const [k, v] of [...p]) if (!v) p.delete(k);
+    return p.toString();
+  }
+
+  function row(r) {
+    const person = r.kind === "person";
+    const photo = r.photo ? `<img src="/history/photo/${encodeURIComponent(r.photo)}" alt="Snapshot of ${esc(person ? r.name : r.vehicle_type)}" loading="lazy">` : "<span></span>";
+    const what = person ? esc(r.name || "Unknown person")
+                        : esc([r.colour, r.vehicle_type].filter(Boolean).join(" ") || "Vehicle");
+    const details = person
+      ? [r.age && `age ${esc(r.age)}`, r.mood && esc(r.mood)].filter(Boolean).join(" · ")
+      : [r.plate && `<span class="plate" dir="rtl">${esc(r.plate)}</span>`, r.owner && esc(r.owner)].filter(Boolean).join(" ");
+    const alarm = r.spoof ? `<span class="open-alarm">Photo or screen${r.ack ? "" : ", not acknowledged"}</span>` : !r.alert ? "" : r.ack ? `<span class="acked">Acknowledged ${esc(r.ack)}</span>` : `<span class="open-alarm">Not acknowledged</span>`;
+    const [day, time] = (r.at || "").split(" ");
+    return `<tr class="${r.alert ? "alarm" : ""}">
+      <td class="photo">${photo}</td>
+      <td>${esc(time)}<div class="sub">${esc(day)}</div></td>
+      <td>${what}</td>
+      <td>${r.list ? `<span class="chip ${esc(r.list)}">${LIST[r.list] || esc(r.list)}</span>` : ""}</td>
+      <td>${details || '<span class="sub">—</span>'}</td>
+      <td class="where">${esc(r.source)}<div class="sub">${r.video_time ? "at " + esc(r.video_time) : ""}</div></td>
+      <td>${alarm}${r.match ? `<div class="sim ${r.match}">${r.match === "sure" ? "Same face" : "Looks similar"} · ${Math.round(r.similarity * 100)}%</div>` : ""}</td></tr>`;
+  }
+
+  async function load() {
+    const q = query();
+    history.replaceState(null, "", q ? `?${q}` : location.pathname);
+    $("csv").href = "/history.csv" + (q ? `?${q}` : "");
+    const r = await fetch("/history/data" + (q ? `?${q}` : ""));
+    if (r.status === 401) { location.href = "/login?next=/history"; return; }
+    const d = await r.json();
+    const s = d.summary;
+    const n = (k, one, many) => `<b>${k}</b>${k === 1 ? one : many}`;
+    $("facts").innerHTML = `<span>${n(s.people, "person seen", "people seen")}</span><span>${n(s.known, "known", "known")}</span>`
+      + `<span>${n(s.unknown, "unknown", "unknown")}</span><span>${n(s.vehicles, "vehicle", "vehicles")}</span>`
+      + `<span class="${s.unacknowledged ? "warn" : ""}">${n(s.alerts, "alarm", "alarms")}${s.unacknowledged ? `, ${s.unacknowledged} not acknowledged` : ""}</span>`;
+    $("rows").innerHTML = d.rows.map(row).join("");
+    $("empty").classList.toggle("hidden", d.rows.length > 0);
+  }
+
+  // search by a face photo
+  $("face").addEventListener("change", async () => {
+    const file = $("face").files[0];
+    if (!file) return;
+    const body = new FormData();
+    body.append("photo", file);
+    const f = new FormData($("filters"));
+    body.append("from", f.get("from") || ""); body.append("to", f.get("to") || "");
+    $("face-img").src = URL.createObjectURL(file);
+    $("face-bar").classList.remove("hidden");
+    $("face-text").textContent = "Looking through every saved face…";
+    const r = await fetch("/history/face", { method: "POST", body });
+    const d = await r.json();
+    $("face").value = "";
+    if (d.error) { $("face-text").textContent = d.error; $("rows").innerHTML = ""; return; }
+    const sure = d.rows.filter((x) => x.match === "sure").length;
+    $("face-text").textContent = d.rows.length
+      ? `Seen ${d.rows.length} time${d.rows.length > 1 ? "s" : ""}${sure < d.rows.length ? ` (${sure} the same face, ${d.rows.length - sure} similar)` : ""}, closest first.`
+      : "This face isn't in the saved history.";
+    $("rows").innerHTML = d.rows.map(row).join("");
+    $("empty").classList.add("hidden");
+  });
+  $("face-clear").addEventListener("click", () => { $("face-bar").classList.add("hidden"); load(); });
+
+  // keep filters from the address bar (so a search can be bookmarked)
+  for (const [k, v] of new URLSearchParams(location.search)) {
+    const el = $("filters").elements[k];
+    if (el) el.type === "checkbox" ? (el.checked = v === "1") : (el.value = v);
+  }
+  $("filters").addEventListener("submit", (ev) => { ev.preventDefault(); load(); });
+  for (const el of $("filters").querySelectorAll("select, input[type=date], input[type=checkbox]")) el.addEventListener("change", load);
+  $("rows").addEventListener("click", (ev) => {
+    if (ev.target.tagName === "IMG") { $("zoom").querySelector("img").src = ev.target.src; $("zoom").showModal(); }
+  });
+  $("zoom").addEventListener("click", () => $("zoom").close());
+  load();
+</script>
+{% endblock %}

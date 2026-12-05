@@ -16,7 +16,7 @@ import os
 
 import cv2
 
-from core.models import INFERENCE_LOCK, _load, path
+from core.models import INFERENCE_LOCK, _load, path, yolo_args
 
 PLATE_MODEL = path("models", "plate_detector.pt")
 CHAR_MODEL = path("models", "plate_chars.pt")
@@ -45,7 +45,7 @@ def _char_model():
 def find_plates(image):
     """[(box, conf)] in image coordinates."""
     with INFERENCE_LOCK:
-        r = _plate_model().predict(image, conf=PLATE_CONF, imgsz=352, verbose=False)[0]
+        r = _plate_model().predict(image, conf=PLATE_CONF, imgsz=352, verbose=False, **yolo_args())[0]
     return [([float(v) for v in b.xyxy[0]], float(b.conf)) for b in r.boxes]
 
 
@@ -58,7 +58,7 @@ def read_characters(plate_img):
         plate_img = cv2.resize(plate_img, None, fx=224 / w, fy=224 / w, interpolation=cv2.INTER_CUBIC)
     model = _char_model()
     with INFERENCE_LOCK:
-        r = model.predict(plate_img, conf=CHAR_CONF, imgsz=224, verbose=False)[0]
+        r = model.predict(plate_img, conf=CHAR_CONF, imgsz=224, verbose=False, **yolo_args())[0]
     chars = []
     for b in r.boxes:
         x1, y1, x2, y2 = [float(v) for v in b.xyxy[0]]
@@ -92,7 +92,7 @@ def save_for_training(crop, plate_text):
             return None
         model = _char_model()
         with INFERENCE_LOCK:
-            r = model.predict(crop, conf=CHAR_CONF, imgsz=224, verbose=False)[0]
+            r = model.predict(crop, conf=CHAR_CONF, imgsz=224, verbose=False, **yolo_args())[0]
         os.makedirs(os.path.join(TRAINING_DIR, "images"), exist_ok=True)
         os.makedirs(os.path.join(TRAINING_DIR, "labels"), exist_ok=True)
         import time as _t

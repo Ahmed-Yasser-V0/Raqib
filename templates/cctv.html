@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% include "_theme.html" %}
 <style>
   /* Raqib console — same visual language as the Ru'ya glasses (asphalt + tactile yellow,
      Atkinson Hyperlegible). Yellow marks one thing here: the timeline of the recording.
@@ -196,6 +197,7 @@
       <p>Who came in, when, and whether they are allowed</p>
     </div>
   </div>
+  {% include "_nav.html" %}
 </header>
 
 <div class="alarm hidden" id="alarm" role="alertdialog" aria-modal="true" aria-labelledby="alarm-name">
@@ -206,7 +208,7 @@
     <h2 id="alarm-name"></h2>
     <p id="alarm-where"></p>
     <form class="row" id="alarm-form">
-      <input id="alarm-by" placeholder="Your name (optional)" aria-label="Acknowledged by" autocomplete="off">
+      <input type="hidden" id="alarm-by" value="{{ user }}">
       <button class="ack" type="submit">Acknowledge</button>
     </form>
     <div class="more" id="alarm-more"></div>
@@ -644,6 +646,7 @@
   const baseTitle = document.title;
 
   function raiseAlert(e) {
+    if (e.spoof) return raiseSpoof(e);
     if (e.list === "black") return raiseAlarm(e);
     const a = $("alert");
     a.className = "alert enter";
@@ -655,6 +658,18 @@
     beep(2);
     say(`Attention. Watch-list ${what} ${e.spoken || e.name} detected.`);
     notify(`Watch-list ${what}: ${e.name}`, e);
+  }
+
+  function raiseSpoof(e) {
+    const a = $("alert");
+    a.className = "alert enter";
+    a.innerHTML = `${e.photo ? '<img alt="">' : ""}<span></span><button type="button">Dismiss</button>`;
+    if (e.photo) a.querySelector("img").src = e.photo;
+    a.querySelector("span").textContent = `Possible photo or screen shown as ${e.name} ${mode === "file" ? "at " : ""}${e.time}`;
+    a.querySelector("button").onclick = () => { a.classList.add("hidden"); acknowledge(e); };
+    beep(2);
+    say(`Attention. Someone may be holding up a photo of ${e.spoken || e.name}.`);
+    notify(`Possible photo of ${e.name}`, e);
   }
 
   function raiseAlarm(e) {
@@ -806,5 +821,19 @@
   });
   loadPeople();
 })();
+
+  // ---- open a camera that is already running (from the Cameras page) ----
+  const attachTo = new URLSearchParams(location.search).get("job");
+  if (attachTo) {
+    job = attachTo; mode = "url";
+    currentTitle = new URLSearchParams(location.search).get("name") || "";
+    resetView();
+    $("screen").src = `/cctv/stream/${job}?t=${Date.now()}`;
+    $("screen").classList.remove("hidden");
+    $("empty").classList.add("hidden");
+    $("live-tag").classList.remove("hidden");
+    $("stop").classList.remove("hidden");
+    poll();
+  }
 </script>
 {% endblock %}

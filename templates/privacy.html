@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { padding: 4px 32px 48px; max-width: 1000px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  section { background: var(--asphalt-2); border-radius: 10px; padding: 16px; display: grid; gap: 12px; }
+  h2 { font-size: 18px; margin: 0; }
+  .muted { color: var(--muted); font-size: 14px; margin: 0; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .row input[type=number], .row input[type=text] { background: var(--asphalt); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+  .row input[type=number] { width: 120px; }
+  .row .grow { flex: 1 1 240px; } .row .grow input { width: 100%; }
+  .danger { background: var(--red); color: var(--ink); border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 700; }
+  .scroll { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: start; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 400; position: sticky; top: 0; background: var(--asphalt-2); }
+  td.when { white-space: nowrap; color: var(--muted); }
+  td.detail { color: var(--muted); word-break: break-word; }
+  tr.failed td { color: var(--red); }
+  .result { font-size: 14px; }
+  .result:empty { display: none; }
+  @media (max-width: 640px) { main { padding: 4px 16px 32px; } }
+</style>
+<header>{% with tagline = "How long Raqib keeps data, and who did what" %}{% include "_brand.html" %}{% endwith %}{% include "_nav.html" %}</header>
+<main>
+  <section>
+    <h2>Keep data for</h2>
+    <p class="muted">Egypt's Personal Data Protection Law (151/2020) asks you to keep personal data only as long as you need it. Older data is deleted automatically every 6 hours. Agree the numbers with HR and write them in your staff policy.</p>
+    <form class="row" id="keep">
+      <label>History (days) <input type="number" name="keep_days" min="7" max="3650" value="{{ s.keep_days }}" required></label>
+      <label>Snapshot photos (days) <input type="number" name="photo_days" min="1" max="3650" value="{{ s.photo_days }}" required></label>
+      <label>Activity log (days) <input type="number" name="log_days" min="30" max="3650" value="{{ s.log_days }}" required></label>
+      <button class="primary" type="submit">Save and delete older data now</button>
+    </form>
+    <p class="result" id="keep-msg" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Erase a person</h2>
+    <p class="muted">When someone asks for their data to be deleted, or leaves the company: removes their history, snapshots, face fingerprints, enrolled face photos and list entry. This can't be undone.</p>
+    <form class="row" id="erase">
+      <label class="grow">Name, exactly as Raqib shows it <input type="text" name="name" required autocomplete="off"></label>
+      <button class="danger" type="submit" id="erase-btn">Erase</button>
+    </form>
+    <p class="result" id="erase-msg" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Activity log</h2>
+    <p class="muted">Sign-ins, wrong passwords, changes, exports and searches. Passwords, tokens and camera addresses are never written here.</p>
+    <form class="row" id="log-form">
+      <label class="grow">Search <input type="text" name="q" placeholder="a user, an action or a name" autocomplete="off"></label>
+      <button class="quiet" type="submit" style="background:var(--asphalt)">Search</button>
+    </form>
+    <div class="scroll"><table>
+      <thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
+      <tbody id="log"></tbody>
+    </table></div>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const post = async (url, form) => (await fetch(url, { method: "POST", body: new FormData(form) })).json();
+
+  $("keep").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const d = await post("/privacy/settings", ev.target);
+    $("keep-msg").textContent = d.error || `Saved. Deleted now: ${d.deleted.events} history rows, ${d.deleted.photos} photos, ${d.deleted.log} log entries.`;
+    loadLog();
+  });
+
+  let armed = false;
+  $("erase").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.elements.name.value.trim();
+    if (!armed) {                                   // two steps instead of a browser dialog
+      armed = true;
+      $("erase-btn").textContent = `Erase everything about ${name}?`;
+      setTimeout(() => { armed = false; $("erase-btn").textContent = "Erase"; }, 5000);
+      return;
+    }
+    armed = false; $("erase-btn").textContent = "Erase";
+    const d = await post("/privacy/erase", ev.target);
+    if (d.error) { $("erase-msg").textContent = d.error; return; }
+    const e = d.erased;
+    $("erase-msg").textContent = `Erased ${name}: ${e.history} history rows` + (e.enrolled_photos ? ", enrolled face photos" : "")
+      + (e.list_entry ? ", list entry" : "") + ".";
+    ev.target.reset();
+    loadLog();
+  });
+
+  function detail(json) {
+    try {
+      const d = JSON.parse(json || "{}");
+      return Object.entries(d).filter(([k]) => k !== "path").map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
+    } catch { return ""; }
+  }
+
+  async function loadLog() {
+    const q = new FormData($("log-form")).get("q") || "";
+    const d = await (await fetch(`/privacy/log?q=${encodeURIComponent(q)}`)).json();
+    $("log").innerHTML = d.log.map((r) => `<tr class="${r.ok ? "" : "failed"}">
+      <td class="when">${esc(r.at)}</td><td>${esc(r.user || "—")}</td><td>${esc(r.action)}</td>
+      <td class="detail">${esc(detail(r.detail))}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>';
+  }
+  $("log-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadLog(); });
+  loadLog();
+</script>
+{% endblock %}

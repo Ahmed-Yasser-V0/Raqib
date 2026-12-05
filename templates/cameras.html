@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_theme.html" %}
+<style>
+  main { padding: 4px 32px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+  .cam { background: var(--asphalt-2); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+  .cam.alarm { box-shadow: 0 0 0 3px var(--red); }
+  .cam-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; }
+  .cam-head b { font-size: 16px; }
+  .cam-head .host { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--idle, #5a6069); flex: none; align-self: center; }
+  .dot.on { background: var(--red); }
+  .screen { aspect-ratio: 16 / 9; background: #000; display: grid; place-items: center; color: var(--muted); font-size: 14px; position: relative; }
+  .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .screen .msg { padding: 16px; text-align: center; }
+  .badge { position: absolute; top: 10px; inset-inline-start: 10px; background: var(--red); color: var(--ink); font-weight: 700; font-size: 13px; padding: 4px 10px; border-radius: 6px; }
+  .cam-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; flex-wrap: wrap; }
+  .cam-foot .facts { flex: 1; color: var(--muted); font-size: 14px; min-width: 140px; }
+  .cam-foot .facts b { color: var(--paper); }
+  .cam-foot .quiet { background: var(--asphalt); }
+  .cam-foot .quiet:hover { background: var(--line); }
+  .auto { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .auto input { accent-color: var(--green); width: 16px; height: 16px; }
+  .add { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; background: var(--asphalt-2); border-radius: 10px; padding: 14px; }
+  .add input[type=text] { background: var(--asphalt); }
+  .add .grow { flex: 1 1 280px; } .add .grow input { width: 100%; }
+  .add .check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--paper); padding-bottom: 9px; }
+  .note { color: var(--muted); font-size: 14px; margin: 0; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 12px; }
+  .empty strong { display: block; color: var(--paper); font-size: 18px; margin-bottom: 4px; }
+  #msg:empty { display: none; }
+  @media (max-width: 640px) { main { padding: 4px 16px 32px; } }
+</style>
+<header>{% with tagline = "Every live camera on one screen" %}{% include "_brand.html" %}{% endwith %}{% include "_nav.html" %}</header>
+<main>
+  <div id="msg" class="error" role="alert"></div>
+  <div class="grid" id="grid" aria-live="polite"></div>
+  <div class="empty hidden" id="empty"><strong>No cameras saved yet</strong>{% if role == "admin" %}Add the entrance camera below with its RTSP address.{% else %}Ask an admin to add the cameras.{% endif %}</div>
+  <p class="note">Up to {{ max_live }} cameras watch at the same time, about 4 looks a second each. Black-listed people raise the alarm on the console and on phones whichever camera sees them.</p>
+  {% if role == "admin" %}
+  <form class="add" id="add">
+    <label>Name <input type="text" name="name" placeholder="Main gate" required autocomplete="off"></label>
+    <label class="grow">Address <input type="text" name="url" placeholder="rtsp://user:password@192.168.1.64:554/Streaming/Channels/101" required autocomplete="off"></label>
+    <label class="check"><input type="checkbox" name="autostart" value="1"> Start with Raqib</label>
+    <button class="primary" type="submit">Add camera</button>
+  </form>
+  {% endif %}
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const isAdmin = {{ "true" if role == "admin" else "false" }};
+  const tiles = {};
+
+  function tile(c) {
+    const el = document.createElement("article");
+    el.className = "cam";
+    el.innerHTML = `<div class="cam-head"><span class="dot"></span><b></b><span class="host"></span></div>
+      <div class="screen"><span class="msg">Not watching</span></div>
+      <div class="cam-foot"><span class="facts"></span>
+        <button class="quiet" data-act="start" type="button">Start</button>
+        <button class="quiet hidden" data-act="stop" type="button">Stop</button>
+        <a class="quiet hidden" data-act="open">Open</a>
+        ${isAdmin ? `<label class="auto"><input type="checkbox" data-act="autostart"> Start with Raqib</label>
+        <button class="quiet" data-act="remove" type="button">Remove</button>` : ""}
+      </div>`;
+    el.querySelector("b").textContent = c.name;
+    el.querySelector(".host").textContent = c.host;
+    el.addEventListener("click", (ev) => act(c, ev));
+    el.addEventListener("change", (ev) => act(c, ev));
+    return el;
+  }
+
+  async function act(c, ev) {
+    const t = ev.target.closest("[data-act]");
+    if (!t || t.tagName === "A") return;
+    const a = t.dataset.act;
+    if (a === "autostart" && ev.type !== "change") return;
+    if (a === "remove" && !confirmRemove(t)) return;
+    const body = new FormData();
+    if (a === "autostart") body.append("on", t.checked ? "1" : "0");
+    const r = await fetch(`/cameras/${c.id}/${a}`, { method: "POST", body });
+    const d = await r.json();
+    $("msg").textContent = d.error || "";
+    refresh();
+  }
+
+  function confirmRemove(button) {          // two-step instead of a browser dialog
+    if (button.dataset.sure) return true;
+    button.dataset.sure = "1"; button.textContent = "Remove for good?";
+    setTimeout(() => { delete button.dataset.sure; button.textContent = "Remove"; }, 4000);
+    return false;
+  }
+
+  function update(el, c) {
+    const on = c.state === "running" || c.state === "starting";
+    el.classList.toggle("alarm", (c.alarms || 0) > 0);
+    el.querySelector(".dot").classList.toggle("on", on);
+    el.querySelector("[data-act=start]").classList.toggle("hidden", on);
+    el.querySelector("[data-act=stop]").classList.toggle("hidden", !on);
+    const open = el.querySelector("[data-act=open]");
+    open.classList.toggle("hidden", !c.job);
+    if (c.job) open.href = `/?job=${encodeURIComponent(c.job)}&name=${encodeURIComponent(c.name)}`;
+    const auto = el.querySelector("[data-act=autostart]");
+    if (auto) auto.checked = !!c.autostart;
+    const screen = el.querySelector(".screen");
+    if (on && screen.dataset.job !== c.job) {
+      screen.dataset.job = c.job;
+      screen.innerHTML = `<img alt="Live picture from ${esc(c.name)}" src="/cctv/stream/${encodeURIComponent(c.job)}?t=${Date.now()}">`;
+    } else if (!on && screen.dataset.job !== "") {
+      screen.dataset.job = "";
+      screen.innerHTML = `<span class="msg">${c.error ? esc(c.error) : "Not watching"}</span>`;
+    }
+    let badge = screen.querySelector(".badge");
+    if (c.alarms && !badge) { badge = document.createElement("span"); badge.className = "badge"; screen.append(badge); }
+    if (badge) { if (c.alarms) badge.textContent = `${c.alarms} alarm${c.alarms > 1 ? "s" : ""} — open to acknowledge`; else badge.remove(); }
+    el.querySelector(".facts").innerHTML = on || c.job
+      ? `<b>${c.now ?? 0}</b> in view · <b>${c.people ?? 0}</b> people · <b>${c.vehicles ?? 0}</b> vehicles`
+      : (c.autostart ? "Starts with Raqib" : "");
+  }
+
+  async function refresh() {
+    const r = await fetch("/cameras/list");
+    if (r.status === 401) { location.href = "/login?next=/cameras"; return; }
+    const d = await r.json();
+    const ids = new Set(d.cameras.map((c) => c.id));
+    for (const id of Object.keys(tiles)) if (!ids.has(id)) { tiles[id].remove(); delete tiles[id]; }
+    for (const c of d.cameras) {
+      if (!tiles[c.id]) { tiles[c.id] = tile(c); $("grid").append(tiles[c.id]); }
+      update(tiles[c.id], c);
+    }
+    $("empty").classList.toggle("hidden", d.cameras.length > 0);
+  }
+
+  const form = $("add");
+  if (form) form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const r = await fetch("/cameras/add", { method: "POST", body: new FormData(form) });
+    const d = await r.json();
+    $("msg").textContent = d.error || "";
+    if (d.ok) form.reset();
+    refresh();
+  });
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+{% endblock %}

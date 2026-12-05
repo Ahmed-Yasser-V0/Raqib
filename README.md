@@ -8,14 +8,33 @@ It grew out of the face recognition in [Ru'ya](https://github.com/Ahmed-Yasser-V
 - **Cars**: Egyptian plate reading (trained on EALPR), car lists by plate, vehicle type and colour, and an alarm for black-listed cars.
 - **Working time**: time at the computer, on the phone and on breaks per recognised person, with an Excel report.
 - **Money**: counts Egyptian banknotes on a counter camera.
+- **Cameras**: up to 4 live cameras side by side, saved with a name, optionally starting with Raqib.
+- **Search by face photo**: upload a photo and see every time that face was seen, even people who were never enrolled.
+- **Privacy**: keep-for settings with automatic deletion, an activity log, and "erase a person".
+- **Photo / screen check (liveness)**: flags someone holding up a printed photo or a phone screen of an employee's face, never counts it as attendance, and can send an alert.
+- **Ask Raqib**: questions in Egyptian Arabic or English ("مين اتأخر النهارده؟") answered from the history by a language model running on this computer (Ollama). Ready-made questions work without it.
+- **Attendance**: arrival, leaving, late and absent per employee from the live entrance camera, with working hours you set and an Excel report.
+- **Phone alerts**: Telegram (with the photo) or email when a black- or red-listed person or car is seen.
+- **History**: every person and vehicle is saved on this computer (`data/raqib.db` with snapshots), searchable by date, name, plate, owner, colour, list and alarms, with an Excel export.
+- **Login**: admin and operator accounts, no default password.
 - **Sources**: a recording (MP4, AVI, MKV, DVR export, up to 2 GB) or a live RTSP camera (Hikvision, Dahua) or a webcam.
 
 ## Run it (Windows)
 1. `setup.bat` (once), then `run.bat`.
 2. Open **http://localhost:5002** in Chrome.
-3. Add people under **Lists → People** (name, list, 1–5 face photos) and cars under **Lists → Cars**.
+3. The first time, create the **admin account** (only possible on the Raqib computer itself). Add operators under **Users**.
+4. Add people under **Lists → People** (name, list, 1–5 face photos) and cars under **Lists → Cars**.
 
-Raqib listens on this computer only (`127.0.0.1`). To open it from another PC, set `RAQIB_HOST=0.0.0.0` **only after adding a login**: the page shows cameras, faces and the black list.
+Raqib listens on this computer only (`127.0.0.1`) by default. To open it from other PCs on the company network, set `RAQIB_HOST=0.0.0.0` before `run.bat`; everyone still has to sign in. It uses plain HTTP, so keep it on the internal network, not the internet.
+
+| | Operator | Admin |
+|---|---|---|
+| Watch recordings and cameras, see History | ✓ | ✓ |
+| Acknowledge alarms (saved with their name) | ✓ | ✓ |
+| Name an unknown person from the video | ✓ | ✓ |
+| Change people and car lists, add users | | ✓ |
+
+Five wrong passwords from one address lock sign-in for 10 minutes. `data/` (history, snapshots, users, the login key) never leaves this computer and is not uploaded to GitHub.
 
 ## Models and accuracy
 | Part | Model | Accuracy |
@@ -37,6 +56,7 @@ Raqib listens on this computer only (`127.0.0.1`). To open it from another PC, s
 `.venv\Scripts\python.exe -m pytest tests`
 
 ## Credits
+- Liveness models: **Silent-Face-Anti-Spoofing** by Minivision (github.com/minivision-ai/Silent-Face-Anti-Spoofing), Apache-2.0.
 - Plate data: **EALPR** (Youssef et al., *Real-time Egyptian License Plate Detection and Recognition using YOLO*, IJACSA 2022), CC BY 4.0.
 - Sample videos: Intel IoT DevKit sample videos (CC BY 4.0).
 - Fonts: Atkinson Hyperlegible (Braille Institute) and IBM Plex Sans Arabic, SIL Open Font Licence.
@@ -78,6 +98,40 @@ Open **http://localhost:5002**.
 - The vehicle type is also voted over frames. From a high overhead angle YOLO may still call a car a "bus" (1 of the 4 cars in the parking sample).
 - People and vehicles are counted only after being seen in 3 frames, which removes one-frame false detections.
 - Make and model are not recognised. For gates, plan Egyptian plate reading: YOLO to find the plate, then YOLO to read each character (EALPR dataset, CC BY 4.0), or Hikvision ANPR cameras.
+
+### v3.1 — Several cameras, search by face, privacy tools, graphics card
+- **Cameras** (`cameras.py`, `/cameras`): save cameras by name and address (the user and password in the address are never shown back), watch up to 4 at once (`RAQIB_MAX_CAMERAS`), about 4 looks a second each so they share the computer fairly. A recording no longer stops the live cameras. "Open" puts any running camera on the full console. "Start with Raqib" cameras begin when Raqib opens.
+- **Search by face photo** (`face_search.py`, History → Find by face photo): each saved person snapshot gets a face fingerprint the first time it's needed (kept in the database), then the uploaded face is compared with all of them. "Same face" at 0.42 and above, "Looks similar" from 0.36. Tiny, blurry CCTV faces can give "Looks similar" for a different person, so check the photos.
+- **Privacy** (`privacy.py`, `/privacy`, admin): keep history 90 days and snapshot photos 30 days by default (deleted every 6 hours); an activity log of sign-ins, wrong passwords, changes, exports and searches (never passwords, tokens or camera addresses); "Erase a person" removes their history, snapshots, face fingerprints, enrolled photos and list entry. A tool to help with Law 151/2020, not legal advice.
+- **Graphics card**: all YOLO models run on an NVIDIA card in half precision when PyTorch can see it; Raqib prints "Running on: ..." at start and `/health` shows it. `enable_gpu.bat` installs the CUDA build of PyTorch once (about 3 GB).
+- **Start with Windows**: `start_with_windows.bat` adds Raqib to your own Startup folder; `stop_starting_with_windows.bat` removes it.
+- Tests: 112.
+
+### v3.0 — Photo / screen check (liveness)
+- `liveness.py`: two small MiniFASNet models (Minivision Silent-Face-Anti-Spoofing, Apache-2.0), converted to ONNX and run with OpenCV (`models/antispoof_*.onnx`, 1.7 MB each). They look at the face with 2.7× and 4× the face box around it; classes are printed photo, real, screen.
+- Each person is checked on up to 15 clear looks (faces at least 64 px wide); 5 looks averaging under 0.35 "real" mark it as a photo or screen. The console shows a banner, History marks the row, Ask Raqib can filter it (`spoof`), attendance ignores it, and an alert goes out if "photo or screen" is on.
+- Checked on the project's own sample pictures through the full camera pipeline: the phone photo was flagged, the real face was not. The original authors report 97.8% of real faces accepted at 1 in 100,000 fakes let through on their own test set; CCTV angles and lighting are harder, so test it on your own camera before relying on it.
+- Tests: 94.
+
+### v2.9 — Ask Raqib
+- `ask.py`, `/ask`: a local model (default **Qwen3 8B** through Ollama) turns the question into one SQLite SELECT over a simple `sightings` view; Raqib runs it and shows the rows and the query. Nothing leaves the computer.
+- Safety: one SELECT only, a read-only connection, only the history tables can be read (never users or password hashes), at most 200 rows, runaway queries are stopped. If the query fails, the model gets one chance to fix it.
+- Ready-made questions without the model: alarms not acknowledged, black list in the last 7 days, unknown people today, who came in today, cars today.
+- Setup: install Ollama from ollama.com, then `ollama pull qwen3:8b` (about 5 GB). The admin can switch models on the page.
+- `training\eval_ask.py qwen3:8b qwen2.5-coder:7b ...` compares models on 20 Arabic and English questions on this computer (accuracy and seconds per question).
+- No new Python packages. Tests: 88.
+
+### v2.8 — Attendance and phone alerts
+- **Attendance** (`attendance.py`, `/attendance`): arrival is the first time someone is recognised that day, leaving is the last minute they were still in view. Late, left early and absent use the working hours, grace minutes and working days the admin sets (default 09:00–17:00, 15 minutes, Sunday to Thursday). Employees are everyone enrolled except the black list. Only live cameras count, because a recording's clock is when it was analysed. Excel export with a summary and a day-by-day sheet.
+- **Phone alerts** (`notify.py`, `/alerts`): Telegram sends the photo, the name or plate, the camera and the time; email works with any mail server. Each person or car is sent once, live cameras only unless you turn on recordings, at most 20 messages a minute, sent in the background so the camera never waits. "Find my chat" finds the Telegram chat ID for you. The bot token and email password stay in `data/` and are never shown back in the browser.
+- No new dependencies (only the Python standard library). Tests: 68.
+
+### v2.7 — Login and saved History
+- **Login** (`auth.py`): the first visit creates the admin account, from the Raqib computer only. Passwords are salted hashes; sign-in cookies are HttpOnly and SameSite=Strict; posts from other websites are refused; 5 wrong passwords lock for 10 minutes. Admins manage users; everyone can change their own password.
+- **History** (`db.py`, `/history`): sightings are saved to SQLite while the video runs (every few frames and when it ends), with a snapshot photo. Search by date, text (name, owner, plate in Arabic or Latin, colour), people or vehicles, list and alarms only. Download for Excel.
+- Alarms are acknowledged with the signed-in name.
+- This is the base for "Ask Raqib" (questions in plain Arabic or English over the history).
+- No new dependencies. Tests: 48.
 
 ### v2.6 — Egyptian plate reading (LPR) and car lists
 - `lpr.py` with two small YOLO11n models trained on the public **EALPR** dataset (Youssef et al., 2022). Please cite it.

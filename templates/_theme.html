@@ -1,0 +1,43 @@
+<style>
+  /* Shared Raqib look (same as the console): asphalt, paper text, tactile yellow for focus. */
+  @font-face { font-family: "Atkinson Hyperlegible"; src: url("/static/fonts/AtkinsonHyperlegible-Regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "Atkinson Hyperlegible"; src: url("/static/fonts/AtkinsonHyperlegible-Bold.ttf"); font-weight: 700; }
+  @font-face { font-family: "Plex Arabic"; src: url("/static/fonts/IBMPlexSansArabic-SemiBold.ttf"); font-weight: 600 700; }
+  :root {
+    --asphalt: #24272c; --asphalt-2: #2d3137; --asphalt-3: #363b42; --line: #3d424a;
+    --paper: #f3f3ee; --muted: #a9aeb5; --tactile: #f2c200; --ink: #17181a;
+    --green: #46d483; --red: #ff6a3d; --black: #0f1012; --unknown: #ffcf70;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body { background: var(--asphalt); color: var(--paper); font-family: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+         font-size: 16px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--tactile); outline-offset: 2px; }
+  .hidden { display: none !important; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 32px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 14px; color: inherit; text-decoration: none; }
+  .brand svg { width: 34px; height: 44px; flex: none; }
+  .brand h1 { font-size: 20px; margin: 0; }
+  .brand p { margin: 0; color: var(--muted); font-size: 14px; }
+  .ar { font-family: "Plex Arabic", sans-serif; font-weight: 600; }
+  input[type=text], input[type=password], input[type=date], select {
+    background: var(--asphalt-2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; min-width: 0; }
+  label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+  .primary { background: var(--paper); color: var(--ink); border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 700; }
+  .quiet { background: var(--asphalt-2); border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 700; text-decoration: none; color: var(--paper); font-size: 14px; }
+  .quiet:hover { background: var(--line); }
+  .error { background: var(--red); color: var(--ink); border-radius: 8px; padding: 10px 14px; font-weight: 700; }
+  .note { background: var(--asphalt-3); border-radius: 8px; padding: 10px 14px; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; color: var(--ink); }
+  .chip.green { background: var(--green); } .chip.red { background: var(--red); }
+  .chip.black { background: var(--black); color: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+  .chip.unknown { background: var(--unknown); }
+  nav.account { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  nav.account .who { color: var(--muted); font-size: 14px; margin-inline-end: 6px; }
+  nav.account .who b { color: var(--paper); }
+  nav.account a[aria-current="page"] { background: var(--paper); color: var(--ink); }
+  nav.account form { margin: 0; }
+  @media (max-width: 640px) { header { padding: 14px 16px; } }
+</style>

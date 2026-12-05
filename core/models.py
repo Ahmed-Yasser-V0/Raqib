@@ -22,6 +22,25 @@ def _load(key, loader):
     return _cache[key]
 
 
+def device_info():
+    """Which chip runs the YOLO models: an NVIDIA graphics card (much faster) or the CPU."""
+    def find():
+        try:
+            import torch
+            if torch.cuda.is_available():
+                return {"gpu": True, "name": torch.cuda.get_device_name(0), "args": {"device": 0, "half": True}}
+            cuda_build = bool(getattr(torch.version, "cuda", None))
+            return {"gpu": False, "name": "CPU", "args": {"device": "cpu"},
+                    "hint": None if cuda_build else "PyTorch is the CPU-only build: run enable_gpu.bat once to use the graphics card."}
+        except Exception as exc:
+            return {"gpu": False, "name": "CPU", "args": {}, "hint": str(exc)}
+    return _load("device", find)
+
+
+def yolo_args():
+    return device_info()["args"]
+
+
 def path(*parts):
     return os.path.join(BASE_DIR, *parts)
 
