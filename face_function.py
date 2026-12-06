@@ -65,8 +65,24 @@ face_recognizer = cv2.FaceRecognizerSF.create(RECOGNIZER_PATH, "")
 # ------------------------------
 # Helpers
 # ------------------------------
+def imread(path):
+    """cv2.imread that also opens Arabic file names on Windows (cv2.imread can't)."""
+    try:
+        return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    except (OSError, ValueError):
+        return None
+
+
+def imwrite(path, image):
+    """cv2.imwrite that also works in folders with Arabic names on Windows."""
+    ok, buf = cv2.imencode(os.path.splitext(path)[1] or ".jpg", image)
+    if ok:
+        buf.tofile(path)
+    return ok
+
+
 def load_image(frame):
-    image = cv2.imread(frame) if isinstance(frame, str) else frame
+    image = imread(frame) if isinstance(frame, str) else frame
     if image is None:
         return None
     h, w = image.shape[:2]
@@ -364,7 +380,7 @@ def enroll(frames, name, lang="en"):
             also_like = other
         os.makedirs(folder, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        cv2.imwrite(os.path.join(folder, f"{stamp}.jpg"), image)
+        imwrite(os.path.join(folder, f"{stamp}.jpg"), image)
         saved += 1
 
     if saved:

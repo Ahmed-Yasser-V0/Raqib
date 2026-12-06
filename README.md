@@ -56,6 +56,7 @@ Five wrong passwords from one address lock sign-in for 10 minutes. `data/` (hist
 `.venv\Scripts\python.exe -m pytest tests`
 
 ## Credits
+- Extra plate data: **egypt-plate-merged** by abdulrahmanmousa on Roboflow Universe (universe.roboflow.com/abdulrahmanmousa/egypt-plate-merged), CC BY 4.0. Plates were cropped and relabelled for Raqib.
 - Liveness models: **Silent-Face-Anti-Spoofing** by Minivision (github.com/minivision-ai/Silent-Face-Anti-Spoofing), Apache-2.0.
 - Plate data: **EALPR** (Youssef et al., *Real-time Egyptian License Plate Detection and Recognition using YOLO*, IJACSA 2022), CC BY 4.0.
 - Sample videos: Intel IoT DevKit sample videos (CC BY 4.0).
@@ -98,6 +99,20 @@ Open **http://localhost:5002**.
 - The vehicle type is also voted over frames. From a high overhead angle YOLO may still call a car a "bus" (1 of the 4 cars in the parking sample).
 - People and vehicles are counted only after being seen in 3 frames, which removes one-frame false detections.
 - Make and model are not recognised. For gates, plan Egyptian plate reading: YOLO to find the plate, then YOLO to read each character (EALPR dataset, CC BY 4.0), or Hikvision ANPR cameras.
+
+### v3.3 — The plate reader knows ك, Arabic names work on Windows
+- Retrained `models/plate_chars.pt` with **egypt-plate-merged** (Roboflow Universe, CC BY 4.0, 7,394 images) added to EALPR. `training\import_roboflow_plates.py` crops each plate out of the car picture and maps the class names (kaaf → ك, aain → ع ...); plates with letters Raqib doesn't use (ض, ز) are skipped. 7,278 plates kept, 37 of them with ك.
+- Results on held-back test plates (RTX 2060, about 30 minutes):
+
+  | | Old model | New model |
+  |---|---|---|
+  | Old EALPR test plates | 99.3% | 99.3% (no drop) |
+  | Letter ك | not known | 99.5% AP50 |
+  | All test plates | — | 93.4% mAP50 |
+
+  Only 37 plates have ك, so its figure rests on a handful of test plates: watch the first real ones. `train_plate_chars.py` now installs a new model only if it reads the old plates at least as well and ك reaches 80%, and keeps the previous one as `models/plate_chars_old.pt`.
+- Fixed: with UTF-8 mode (set by `run.bat`), OpenCV couldn't open or save photos in folders with Arabic names on Windows, so people enrolled with an Arabic name lost their face photos. All image reads and writes now go through `face_function.imread / imwrite`.
+- Tests: 112.
 
 ### v3.2 — Ask Raqib tuned on a real laptop
 - Default model is now **Qwen3 4B** (`ollama pull qwen3:4b`, 2.5 GB). Compared on an RTX 2060 (6 GB) with `training\eval_ask.py`:

@@ -22,7 +22,7 @@ PLATE_MODEL = path("models", "plate_detector.pt")
 CHAR_MODEL = path("models", "plate_chars.pt")
 PLATE_CONF = 0.35
 CHAR_CONF = 0.25
-LETTERS = "أبجدرسصطعفقلمنھوىك"     # ك is ready for the retrained model (it is not in EALPR)
+LETTERS = "أبجدرسصطعفقلمنھوىك"     # ك learned from egypt-plate-merged (v3.3)
 DIGITS = "٠١٢٣٤٥٦٧٨٩"
 LATIN = {"أ": "A", "ب": "B", "ج": "G", "د": "D", "ر": "R", "س": "S", "ص": "SS", "ط": "T", "ع": "E",
          "ف": "F", "ق": "K", "ل": "L", "م": "M", "ن": "N", "ھ": "H", "و": "W", "ى": "Y", "ك": "Q"}

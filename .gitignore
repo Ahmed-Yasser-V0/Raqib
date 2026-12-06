@@ -27,3 +27,5 @@ gpu_log.txt
 # local helper logs
 _*log.txt
 _ollama_serve.txt
+training/plates_import/
+models/plate_chars_old.pt

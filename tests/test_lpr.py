@@ -1,5 +1,6 @@
 """Egyptian plate reading and car lists."""
 import cv2
+import numpy as np
 import pytest
 
 import lpr
@@ -50,6 +51,7 @@ def test_reads_a_real_plate_crop():
     if not crops:
         pytest.skip("no sample plates")
     for c in crops:
-        letters, digits, _ = lpr.read_characters(cv2.imread(c))
+        img = cv2.imdecode(np.fromfile(c, dtype=np.uint8), cv2.IMREAD_COLOR)   # Arabic file names on Windows
+        letters, digits, _ = lpr.read_characters(img)
         expected = c.rsplit("_", 1)[1].rsplit(".", 1)[0]
         assert lpr.key(lpr.text(letters, digits)) == expected
