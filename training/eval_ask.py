@@ -17,6 +17,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["RAQIB_DATA"] = tempfile.mkdtemp(prefix="raqib_eval_")
 
+if hasattr(sys.stdout, "reconfigure"):                       # Arabic in the Windows console / a log file
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 import ask  # noqa: E402
 import db   # noqa: E402
 
@@ -62,6 +65,20 @@ QUESTIONS = [
     ("Alarms nobody acknowledged today", {"Saeed", "Karim", "ن ق ل ٥٥"}),
 ]
 
+# Never used to write or tune the instructions in ask.py: the honest score.
+HELD_OUT = [
+    ("مين جه بعد الساعة 10 النهارده؟", {"Saeed", "Karim"}),
+    ("What plate does Omar's car have?", {"م ص ر ٧٧٧"}),
+    ("كام عربية شفنا امبارح؟", {"1"}),
+    ("Did Saeed come today?", {"Saeed"}),
+    ("أحمد مشي امتى امبارح؟", {"17:02"}),
+    ("Who from the watch list was seen today?", {"Karim"}),
+    ("العربية السودا بتاعة مين؟", {"Ahmed"}),
+    ("How many people came yesterday, not counting strangers?", {"2"}),
+    ("آخر عربية دخلت النهارده", {"ن ق ل ٥٥"}),
+    ("مين أول واحد جه امبارح؟", {"Ahmed"}),
+]
+
 
 def seed():
     db.start_session("gate", "Gate camera", False)
@@ -78,33 +95,52 @@ def seed():
 
 
 def correct(result, expected):
-    got = set()
-    for row in result["rows"]:
-        for v in row:
-            if v is not None:
-                got.add(str(v))
-    return expected <= got and len(result["rows"]) <= max(len(expected) * 2, 3)
+    """Every expected value appears in some cell (a date counts inside '2026-11-28 18:00'),
+    and the answer isn't padded with lots of unrelated rows."""
+    cells = [str(v) for row in result["rows"] for v in row if v is not None]
+    found = all(any(e == c or (len(e) >= 4 and e in c) for c in cells) for e in expected)
+    return found and len(result["rows"]) <= max(len(expected) * 2, 3)
 
 
 def main(models):
     seed()
-    print(f"{'model':<24}{'right':>8}{'sec/question':>15}")
+    print(f"{'model':<24}{'right':>8}{'sec/question':>15}     (new questions: never used for tuning)")
     for model in models:
         ask.set_model(model)
+        status = ask.status()
+        if not status["ready"]:
+            print(f"{model:<24}  not ready: {status['message']}")
+            continue
+        try:                                                     # first call loads the model: don't time it
+            ask.ask("How many cars today?", today=TODAY)
+        except Exception:
+            pass
         right, seconds, misses = 0, 0.0, []
+        held = 0
+        for question, expected in HELD_OUT:
+            try:
+                held += correct(ask.ask(question, today=TODAY), expected)
+            except Exception:
+                pass
         for question, expected in QUESTIONS:
             start = time.time()
+            reason = ""
             try:
-                ok = correct(ask.ask(question, today=TODAY), expected)
+                result = ask.ask(question, today=TODAY)
+                ok = correct(result, expected)
+                if not ok:
+                    got = [r[0] for r in result["rows"][:4]]
+                    reason = f"got {got}  sql: {result['sql'][:140]}"
             except Exception as exc:
-                ok, _ = False, exc
+                ok, reason = False, str(exc)[:160]
             seconds += time.time() - start
             right += ok
             if not ok:
-                misses.append(question)
-        print(f"{model:<24}{right:>5}/{len(QUESTIONS)}{seconds / len(QUESTIONS):>14.1f}")
-        for q in misses:
-            print("     missed:", q)
+                misses.append((question, reason))
+        print(f"{model:<24}{right:>5}/{len(QUESTIONS)}{seconds / len(QUESTIONS):>14.1f}"
+              f"     new questions: {held}/{len(HELD_OUT)}", flush=True)
+        for q, why in misses:
+            print("     missed:", q, "|", why, flush=True)
 
 
 if __name__ == "__main__":

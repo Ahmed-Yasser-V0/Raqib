@@ -76,8 +76,8 @@
     if (d.ready) { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
     box.innerHTML = d.reason === "ollama"
-      ? `<b>Typed questions need the local model</b><span>Install Ollama from ollama.com, open it, then in a terminal run <code>ollama pull ${esc(d.model)}</code> (about 5 GB, once). The ready-made questions below work already.</span>`
-      : `<b>One more step</b><span>Ollama is running. Download the model once: <code>ollama pull ${esc(d.model)}</code> (about 5 GB). The ready-made questions below work already.</span>`;
+      ? `<b>Typed questions need the local model</b><span>Install Ollama from ollama.com, open it, then in a terminal run <code>ollama pull ${esc(d.model)}</code> (a few GB, once). The ready-made questions below work already.</span>`
+      : `<b>One more step</b><span>Ollama is running. Download the model once: <code>ollama pull ${esc(d.model)}</code> (a few GB, once). The ready-made questions below work already.</span>`;
   }
 
   function cell(v) {

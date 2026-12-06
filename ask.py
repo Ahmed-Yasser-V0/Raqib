@@ -22,7 +22,7 @@ import urllib.request
 import db
 
 OLLAMA = os.environ.get("RAQIB_OLLAMA", "http://127.0.0.1:11434").rstrip("/")
-DEFAULT_MODEL = "qwen3:8b"
+DEFAULT_MODEL = "qwen3:4b"           # best of 3 on this project's test (training/eval_ask.py), fits a 6 GB card
 MAX_ROWS = 200
 READABLE_TABLES = {"events", "sessions", "sightings"}
 
@@ -71,22 +71,51 @@ RULES = """Write ONE SQLite SELECT over the table sightings that answers the que
 Rules:
 - Only SELECT (or WITH ... SELECT). Only the table sightings.
 - Today is {today} ({weekday}). "Today", "yesterday", "this week", "last month" mean dates relative to today.
-- Names: match with LIKE and %, e.g. name LIKE '%Ahmed%'. People's names may be written in Arabic or English.
+- Names: the question may write a name in Arabic or English (منى = Mona, أحمد = Ahmed). Use the spelling from
+  the list of known names below, with LIKE and %, e.g. name LIKE '%Mona%'.
+- Egyptian Arabic words: النهارده today, امبارح yesterday, الأسبوع ده this week, جه / وصل / دخل arrived,
+  مشي / مشيت / خرج left, اتأخر late, عربية car or vehicle, شاحنة / نقل truck, موتوسيكل motorcycle,
+  القائمة السودا / ممنوع black list, القائمة الحمرا / المراقبة red list, الخضرا / مسموح green list,
+  مش معروف / غريب unknown person (list = 'unknown'), إنذار alarm, محدش رد / متشافش not acknowledged,
+  لوحة / نمرة plate, كام how many, بتاعة / بتاع belongs to (owner).
+- Car colours in Egyptian Arabic: بيضا / أبيض white, سودا / أسود black, حمرا / أحمر red, زرقا / أزرق blue,
+  فضي silver, رمادي gray, خضرا / أخضر green. "العربية السودا" is a black CAR (colour = 'black');
+  "القائمة السودا" is the black LIST (list = 'black').
+- "Who came / who was seen" = every recognised person: kind = 'person' AND list <> 'unknown' (black and red
+  list people too; security needs to see them). "Employees" = list IN ('green', 'red').
+- Arrived = MIN(time). Left (مشي / مشيت / خرج) = MAX(last_seen). Late (اتأخر) = arrived after the time.
+- Never put MIN/MAX/COUNT inside WHERE; filter groups with HAVING.
+- "First" / "last" / "earliest" / "latest" one = ORDER BY ... LIMIT 1.
+- Alarms can be people or vehicles: show COALESCE(name, plate) AS who and do not filter on kind unless asked.
+- For "last time we saw a car / plate" do not filter by date unless the question gives one.
 - Plates: compare plate_key with LIKE, removing spaces and turning Arabic digits into 0-9, e.g. 'أ ب ج ١٢٣' -> plate_key LIKE '%ابج123%'.
-- Arrival of a person on a day = MIN(time); leaving = MAX(last_seen). Ignore spoof = 1 rows for arrivals.
+- Ignore spoof = 1 rows (a photo held up to the camera) when asking who came.
 - People only: kind = 'person'. Exclude 'Unknown person' when the question is about employees.
 - Prefer readable columns (name, date, time, plate, colour, camera). Order newest first unless asked otherwise.
+- Known names: {names}
 - Answer with JSON only: {{"sql": "...", "title": "short description of the result, in the language of the question"}}"""
 
 EXAMPLES = [
-    ("Who came in after 9:15 today?",
-     {"sql": "SELECT name, MIN(time) AS arrived FROM sightings WHERE kind='person' AND name <> 'Unknown person' "
-             "AND date = '{today}' GROUP BY name HAVING MIN(time) > '09:15' ORDER BY arrived",
-      "title": "People who arrived after 9:15 today"}),
-    ("العربية البيضا جت امتى امبارح؟",
-     {"sql": "SELECT time, plate, owner, camera FROM sightings WHERE kind='vehicle' AND colour='white' "
+    ("مين آخر واحد مشي امبارح؟",
+     {"sql": "SELECT name, MAX(last_seen) AS left_at FROM sightings WHERE kind='person' AND list <> 'unknown' "
+             "AND date = '{yesterday}' GROUP BY name ORDER BY left_at DESC LIMIT 1",
+      "title": "آخر واحد مشي امبارح"}),
+    ("حد من الممنوعين جه امبارح؟",
+     {"sql": "SELECT date, time, kind, COALESCE(name, plate) AS who, camera FROM sightings WHERE list = 'black' "
              "AND date = '{yesterday}' ORDER BY time",
-      "title": "مواعيد العربيات البيضا امبارح"}),
+      "title": "القائمة السودا امبارح"}),
+    ("Show this week's alarms that nobody answered",
+     {"sql": "SELECT date, time, kind, COALESCE(name, plate) AS who, list, camera FROM sightings WHERE alarm = 1 "
+             "AND acknowledged IS NULL AND date >= '{week}' ORDER BY seen_at DESC",
+      "title": "Unacknowledged alarms this week"}),
+    ("Who arrived after 10:00 yesterday?",
+     {"sql": "SELECT name, MIN(time) AS arrived FROM sightings WHERE kind='person' AND list <> 'unknown' "
+             "AND spoof = 0 AND date = '{yesterday}' GROUP BY name HAVING MIN(time) > '10:00' ORDER BY arrived",
+      "title": "People who arrived after 10:00 yesterday"}),
+    ("العربيات الحمرا جت امتى النهارده؟",
+     {"sql": "SELECT time, plate, owner, camera FROM sightings WHERE kind='vehicle' AND colour='red' "
+             "AND date = '{today}' ORDER BY time",
+      "title": "مواعيد العربيات الحمرا النهارده"}),
 ]
 
 
@@ -147,9 +176,22 @@ def _chat(messages):
     return body.get("message", {}).get("content", "")
 
 
+def known_names(limit=150):
+    """People and car owners Raqib has seen, so the model can turn منى into Mona."""
+    try:
+        cols, rows = run_sql("SELECT name AS n FROM sightings WHERE kind='person' AND name <> 'Unknown person' "
+                             "UNION SELECT owner FROM sightings WHERE owner IS NOT NULL AND owner <> '' "
+                             f"ORDER BY 1 LIMIT {limit}")
+        return [r[0] for r in rows if r[0]]
+    except ValueError:
+        return []
+
+
 def _prompt(question, today):
-    fill = {"today": today.isoformat(), "yesterday": (today - dt.timedelta(days=1)).isoformat()}
-    system = SCHEMA_TEXT + "\n\n" + RULES.format(today=today.isoformat(), weekday=today.strftime("%A"))
+    fill = {"today": today.isoformat(), "yesterday": (today - dt.timedelta(days=1)).isoformat(),
+            "week": (today - dt.timedelta(days=6)).isoformat()}
+    names = ", ".join(known_names()) or "(none yet)"
+    system = SCHEMA_TEXT + "\n\n" + RULES.format(today=today.isoformat(), weekday=today.strftime("%A"), names=names)
     messages = [{"role": "system", "content": system}]
     for q, a in EXAMPLES:
         messages.append({"role": "user", "content": q})
