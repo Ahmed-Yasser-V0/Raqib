@@ -23,3 +23,7 @@ runs/
 # History database, snapshots and the login secret (private)
 data/
 gpu_log.txt
+
+# local helper logs
+_*log.txt
+_ollama_serve.txt

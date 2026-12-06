@@ -99,6 +99,20 @@ Open **http://localhost:5002**.
 - People and vehicles are counted only after being seen in 3 frames, which removes one-frame false detections.
 - Make and model are not recognised. For gates, plan Egyptian plate reading: YOLO to find the plate, then YOLO to read each character (EALPR dataset, CC BY 4.0), or Hikvision ANPR cameras.
 
+### v3.2 — Ask Raqib tuned on a real laptop
+- Default model is now **Qwen3 4B** (`ollama pull qwen3:4b`, 2.5 GB). Compared on an RTX 2060 (6 GB) with `training\eval_ask.py`:
+
+  | Model | 20 tuning questions | 10 new questions (never used for tuning) | Seconds / question |
+  |---|---|---|---|
+  | **Qwen3 4B** | 18/20 | 8/10 | 1.2 |
+  | Qwen3 8B | 18/20 | 8/10 | 6.9 |
+  | Qwen2.5-Coder 7B | 18/20 | 7/10 | 3.0 |
+
+  Same accuracy as the 8B, six times faster, and it fits on the graphics card next to Raqib's own models.
+- The model now gets the names Raqib knows (so منى finds Mona), an Egyptian Arabic glossary (النهارده, امبارح, جه, مشي, اتأخر, نمرة, car colours, and "العربية السودا" colour vs "القائمة السودا" list), and clearer rules ("who came" includes black- and red-list people, "employees" doesn't).
+- `enable_gpu.bat` fixed: a plain upgrade kept the CPU-only PyTorch (same version number), so it now force-installs the CUDA build (tries CUDA 13.0, 12.9, 12.8, 12.6). Checked on an RTX 2060.
+- Tests: 112.
+
 ### v3.1 — Several cameras, search by face, privacy tools, graphics card
 - **Cameras** (`cameras.py`, `/cameras`): save cameras by name and address (the user and password in the address are never shown back), watch up to 4 at once (`RAQIB_MAX_CAMERAS`), about 4 looks a second each so they share the computer fairly. A recording no longer stops the live cameras. "Open" puts any running camera on the full console. "Start with Raqib" cameras begin when Raqib opens.
 - **Search by face photo** (`face_search.py`, History → Find by face photo): each saved person snapshot gets a face fingerprint the first time it's needed (kept in the database), then the uploaded face is compared with all of them. "Same face" at 0.42 and above, "Looks similar" from 0.36. Tiny, blurry CCTV faces can give "Looks similar" for a different person, so check the photos.
@@ -114,10 +128,10 @@ Open **http://localhost:5002**.
 - Tests: 94.
 
 ### v2.9 — Ask Raqib
-- `ask.py`, `/ask`: a local model (default **Qwen3 8B** through Ollama) turns the question into one SQLite SELECT over a simple `sightings` view; Raqib runs it and shows the rows and the query. Nothing leaves the computer.
+- `ask.py`, `/ask`: a local model (default **Qwen3 4B** through Ollama) turns the question into one SQLite SELECT over a simple `sightings` view; Raqib runs it and shows the rows and the query. Nothing leaves the computer.
 - Safety: one SELECT only, a read-only connection, only the history tables can be read (never users or password hashes), at most 200 rows, runaway queries are stopped. If the query fails, the model gets one chance to fix it.
 - Ready-made questions without the model: alarms not acknowledged, black list in the last 7 days, unknown people today, who came in today, cars today.
-- Setup: install Ollama from ollama.com, then `ollama pull qwen3:8b` (about 5 GB). The admin can switch models on the page.
+- Setup: install Ollama from ollama.com, then `ollama pull qwen3:4b` (2.5 GB). The admin can switch models on the page.
 - `training\eval_ask.py qwen3:8b qwen2.5-coder:7b ...` compares models on 20 Arabic and English questions on this computer (accuracy and seconds per question).
 - No new Python packages. Tests: 88.
 

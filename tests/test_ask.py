@@ -102,7 +102,7 @@ def test_status_when_ollama_is_missing(data, monkeypatch):
     assert ask.status()["reason"] == "ollama"
     monkeypatch.setattr(ask, "_request", lambda *a, **k: {"models": [{"name": "llama3:8b"}]})
     assert ask.status()["reason"] == "model"
-    monkeypatch.setattr(ask, "_request", lambda *a, **k: {"models": [{"name": "qwen3:8b"}]})
+    monkeypatch.setattr(ask, "_request", lambda *a, **k: {"models": [{"name": "qwen3:4b"}]})
     assert ask.status()["ready"]
 
 
@@ -114,7 +114,7 @@ def test_presets_need_no_model(hist):
 
 
 def test_model_setting(data):
-    assert ask.model_name() == "qwen3:8b"
+    assert ask.model_name() == "qwen3:4b"
     assert ask.set_model("qwen2.5-coder:7b") == "qwen2.5-coder:7b"
     with pytest.raises(ValueError):
         ask.set_model("rm -rf /")
