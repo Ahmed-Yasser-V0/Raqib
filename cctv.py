@@ -751,7 +751,7 @@ class CCTVJob:
             big = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
             if len(faces.detect_faces(big)) == 0:      # the photo must still contain a findable face
                 continue
-            cv2.imwrite(os.path.join(folder, f"cctv_{stamp}_{i}.jpg"), big)
+            faces.imwrite(os.path.join(folder, f"cctv_{stamp}_{i}.jpg"), big)
             saved += 1
         if not saved:
             if not os.listdir(folder):

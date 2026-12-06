@@ -52,7 +52,7 @@ def _index(con, limit=5000):
     added = 0
     for event_id, photo in rows:
         full = db.photo_file(photo)
-        vec = fingerprint(cv2.imread(full)) if full else None
+        vec = fingerprint(faces.imread(full)) if full else None
         con.execute("INSERT OR REPLACE INTO face_vectors (event_id, vector) VALUES (?, ?)",
                     (event_id, vec.tobytes() if vec is not None else b""))
         added += 1
